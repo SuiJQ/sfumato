@@ -78,6 +78,28 @@ async function readHeaderSize(file: File, kind: 'jpeg' | 'png'): Promise<{ w: nu
   return null;
 }
 
+async function resizeBitmap(bitmap: ImageBitmap, w: number, h: number): Promise<ImageBitmap | null> {
+  try {
+    return await createImageBitmap(bitmap, {
+      resizeWidth: w,
+      resizeHeight: h,
+      resizeQuality: 'high',
+    });
+  } catch {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      return await createImageBitmap(canvas);
+    } catch {
+      return null;
+    }
+  }
+}
+
 async function decodeViaImageElement(file: File): Promise<ImageBitmap> {
   const url = URL.createObjectURL(file);
   try {
@@ -147,11 +169,11 @@ export async function decodeFile(file: File): Promise<DecodedImage> {
     const scale = Math.sqrt(MAX_SOURCE_PIXELS / pixels);
     const w = Math.max(1, Math.round(bitmap.width * scale));
     const h = Math.max(1, Math.round(bitmap.height * scale));
-    const small = await createImageBitmap(bitmap, {
-      resizeWidth: w,
-      resizeHeight: h,
-      resizeQuality: 'high',
-    });
+    const small = await resizeBitmap(bitmap, w, h);
+    if (!small) {
+      // 缩放失败时至少不要拒绝这张图；后续导出还有自己的安全上限。
+      return { bitmap, width: bitmap.width, height: bitmap.height, name: file.name, scaled: false };
+    }
     bitmap.close();
     return { bitmap: small, width: small.width, height: small.height, name: file.name, scaled: true };
   }

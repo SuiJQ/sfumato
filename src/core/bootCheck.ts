@@ -505,17 +505,26 @@ void main() { outColor = vec4(0.25, 0.5, 0.75, 1.0); }`;
       'models/face_landmarker.task',
       'ort/ort-wasm-simd-threaded.wasm',
     ];
-    const missing = (await Promise.all(files.map(async (f) => {
-      try {
-        const ctl = new AbortController();
-        const t = setTimeout(() => ctl.abort(), 650);
-        const r = await fetch(new URL(f, document.baseURI), { method: 'HEAD', signal: ctl.signal });
-        clearTimeout(t);
-        return r.ok ? null : f;
-      } catch {
-        return f;
+    const probe = async (f: string): Promise<string | null> => {
+      const url = new URL(f, document.baseURI);
+      // 首次部署/刷新时 CDN 可能短暂返回 404；加 cache bust 并重试一次，
+      // 避免把一次抖动误报成“模型资源缺失”。
+      url.searchParams.set('probe', String(Date.now()));
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const ctl = new AbortController();
+          const t = setTimeout(() => ctl.abort(), 650);
+          const r = await fetch(url, { method: 'HEAD', cache: 'no-store', signal: ctl.signal });
+          clearTimeout(t);
+          if (r.ok) return null;
+        } catch {
+          /* retry */
+        }
+        if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 120));
       }
-    }))).filter((x): x is string => x !== null);
+      return f;
+    };
+    const missing = (await Promise.all(files.map(probe))).filter((x): x is string => x !== null);
     if (missing.length === files.length) {
       return { status: 'warn', message: '模型资源不可达：人像/天空会退化为启发式' };
     }
