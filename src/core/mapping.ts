@@ -5,6 +5,8 @@
  */
 
 import { clamp } from './color';
+import { isHighKey } from './autoProfile';
+import { isDarkMetal, isNeutralSinglePortrait, isSaturatedMacro } from './riskGuard';
 import { IDENTITY, withStrength } from './constants';
 import { applyLevels } from './levels';
 import type { Levels, LockedModules, Modules, Params, Sliders, Stats } from './types';
@@ -28,17 +30,45 @@ export function deriveWellDone(stats: Stats): Params {
   p.temp = clamp(-1.5 * stats.chroma.meanB, -0.2, 0.2);
   p.tint = clamp(-1.5 * stats.chroma.meanA, -0.15, 0.15);
 
-  // 裁切越多，高光越早开始压
-  p.knee = clamp(0.88 - stats.clip.hi * 5, 0.66, 0.92);
+  // 高调图的 p99 已经接近白场，knee 再压就会把白墙/天空变成灰片。
+  // 其他场景仍按裁切量提前软压缩；高调图只保留极轻的 rolloff。
+  const highKey = isHighKey(stats);
+  p.knee = highKey ? 0.98 : clamp(0.88 - stats.clip.hi * 5, 0.66, 0.92);
 
   p.shadowLift = 0.012 + 0.05 * clamp((0.15 - p01) / 0.15, 0, 1);
 
-  p.sat = WELL_DONE_SAT;
+  // 已高饱和的题材不再继续加 sat；这是 24 图里沙漠/市场/花卉共同的问题。
+  const satP95 = stats.chroma.satP95;
+  p.sat = satP95 > 0.15 ? 0.95 : satP95 > 0.10 ? 1.0 : WELL_DONE_SAT;
 
   // 噪点重就少给细节，避免"修完更脏"
   const noise = stats.noise.sigma;
   p.lcGain = 0.24 * clamp(1 - noise / 0.06, 0.2, 1);
   p.sharpenAmt = 0.22 * clamp(1 - noise / 0.08, 0.2, 1);
+
+  // 肤色保护：不要让全局暖调/局部对比把皮肤推橙或磨平。
+  const hasSkin = stats.face.count > 0 || stats.regions.skin > 0.005;
+  if (hasSkin) {
+    p.temp = clamp(p.temp, -0.08, 0.08);
+    p.tint = clamp(p.tint, -0.06, 0.06);
+    p.sat = Math.min(p.sat, 1.0);
+    p.sharpenAmt *= 0.7;
+    p.lcGain *= 0.8;
+  }
+
+  // 窄门控：只处理复测中 3/3 原图的三类，幅度刻意保守。
+  if (isNeutralSinglePortrait(stats)) {
+    p.sharpenAmt *= 0.9;
+    p.sat *= 0.98;
+  }
+  if (isSaturatedMacro(stats)) {
+    p.sat *= 0.95;
+  }
+  if (isDarkMetal(stats)) {
+    p.shadowLift *= 0.7;
+    p.sharpenAmt *= 0.9;
+    p.lcGain *= 0.9;
+  }
 
   // 全局强度：噪点大的图自动收手
   p.s = noise > 0.05 ? 0.7 : 1;
@@ -51,12 +81,17 @@ export function applyModules(base: Params, modules: Modules, stats: Stats): Para
   const p: Params = { ...base };
 
   if (modules.portrait && stats.regions.skin > SKIN_MIN) {
-    p.satSkin = 0.96;
+    p.satSkin = 0.94;
     p.skinNormStrength = 0.55;
-    p.lumaSkin = 0.010;
-    p.skinSoften = 0.22;
+    p.lumaSkin = 0.006;
+    p.skinSoften = 0.26;
     p.skinTargetHue = 0.9;
     p.skinTargetSat = 0.085;
+    if (isNeutralSinglePortrait(stats)) {
+      p.lumaSkin *= 0.75;
+      p.satSkin *= 0.98;
+      p.skinSoften *= 0.92;
+    }
   }
   if (modules.portrait && stats.face.count > 0) {
     // 眼神光：只抬一点，多了会显得"贴图"
@@ -137,10 +172,27 @@ export function decideModules(stats: Stats, locked: LockedModules, current: Modu
   // 只认人脸。曾用"人像占比 + 肤色占比"兜底，结果食物特写被 MODNet 误判出 12% 的"人"，
   // 肤色归一作用在肉和木纹上，整张图被拉灰。
   set('portrait', stats.face.count > 0);
-  set('sky', stats.regions.sky > 0.08);
-  set('foliage', stats.regions.green > 0.1);
-  set('dehaze', stats.luma.p99 - stats.luma.p01 < 0.65);
-  set('night', stats.luma.p50 < 0.35 && stats.clip.hi < 0.005);
+
+  // 区域模块只信分割模型。heuristic / none 时 regions 可能全是 0，
+  // 此时宁可不开，也不要把错误区域当成天空/绿植。
+  const modelRegions = stats.maskQuality === 'model';
+  set('sky', modelRegions && stats.regions.sky > 0.08);
+  set('foliage', modelRegions && stats.regions.green > 0.15);
+  // 大气/低饱和场景不要把雾当成脏数据清掉；高调也不做 dehaze。
+  const lowAtmospheric = stats.chroma.satP50 < 0.04 && stats.luma.p99 - stats.luma.p01 < 0.65;
+  set('dehaze', !isHighKey(stats) && !lowAtmospheric && stats.luma.p99 - stats.luma.p01 < 0.65);
+
+  // 夜景是低照度且没有人脸。有人脸时交给 portrait，避免把 night 的橙青分级
+  // 套到日光/室内人像上；person 占比高的图也不应触发夜景。
+  set(
+    'night',
+    stats.luma.p50 < 0.30 &&
+      stats.luma.mean < 0.32 &&
+      stats.clip.hi < 0.005 &&
+      stats.face.count === 0 &&
+      stats.regions.person < 0.2 &&
+      stats.regions.green < 0.15,
+  );
   return out;
 }
 

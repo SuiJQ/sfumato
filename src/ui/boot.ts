@@ -39,6 +39,7 @@ export function mountBootUI(): BootUI {
   const actions = must<HTMLDivElement>('boot-actions');
   const detail = must<HTMLPreElement>('boot-detail');
   const retry = must<HTMLButtonElement>('boot-retry');
+  const enter = must<HTMLButtonElement>('boot-enter');
   const detailBtn = must<HTMLButtonElement>('boot-detail-btn');
 
   const rows = new Map<string, HTMLLIElement>();
@@ -143,8 +144,18 @@ export function mountBootUI(): BootUI {
         ? `自检完成 · ${(r.durationMs / 1000).toFixed(2)} 秒`
         : '自检完成';
       root.setAttribute('aria-busy', 'false');
+      actions.hidden = false;
+      enter.hidden = false;
+      retry.hidden = true;
+      detailBtn.hidden = true;
+      enter.focus({ preventScroll: true });
+
+      // 不再自动跳转：用户明确点“进入编辑器”后才创建应用。
+      await new Promise<void>((resolve) => {
+        enter.addEventListener('click', () => resolve(), { once: true });
+      });
+
       const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      await sleep(reduced ? 100 : 280);
       root.classList.add('is-leaving');
       await sleep(reduced ? 60 : 260);
       root.hidden = true;
@@ -169,6 +180,9 @@ export function mountBootUI(): BootUI {
         .join('\n\n');
       detail.hidden = true;
       actions.hidden = false;
+      enter.hidden = true;
+      retry.hidden = false;
+      detailBtn.hidden = false;
       detailBtn.textContent = '查看详情';
       root.setAttribute('aria-busy', 'false');
       retry.focus({ preventScroll: true });

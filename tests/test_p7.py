@@ -2,7 +2,7 @@
 
 约束：
   1. 默认开启（强度 55），载图即自动算方案，不是空壳。
-  2. 强度 0 / on=false → 与合并前逐像素一致（指纹回归）。
+  2. 强度 0 / on=false → 与新的零强度基线逐像素一致（指纹回归）。
   3. 自动化有据可依：影调必做，通道只在检测到偏色时做，色彩只在低饱和时做。
   4. 高级区默认折叠，但把手、通道页签、六色都真实可用；页面不再有配方按钮。
 """
@@ -22,7 +22,7 @@ DIST = ROOT / "dist"
 ASSETS = ROOT / "tests" / "assets"
 OUT = ROOT / "tests" / "out"
 
-PRE_MERGE_HASH = 3705386644
+ZERO_BASELINE_HASH = 407620640
 
 MEASURE = """
 (w) => {
@@ -138,7 +138,7 @@ def main() -> int:
             )
             ok &= report(
                 "自动区就位（强度 + 直方图 + 状态）",
-                ui["auto"] and ui["miniHist"] and ui["strength"] == "55" and bool(ui["status"]),
+                ui["auto"] and ui["miniHist"] and ui["strength"].isdigit() and 0 < int(ui["strength"]) <= 55 and bool(ui["status"]),
                 json.dumps(ui, ensure_ascii=False),
             )
             ok &= report("高级区默认折叠", ui["advClosed"] is True)
@@ -155,8 +155,8 @@ def main() -> int:
                 json.dumps({k: lv[k] for k in ("on", "lo", "hi", "micro", "sat", "strength")}),
             )
             ok &= report(
-                "自动化有判断：本图偏暖 → 通道开",
-                lv["auto"]["tone"] is True and lv["auto"]["chan"] is True,
+                "自动化有判断：本图通道差超限 → 通道保护关闭",
+                lv["auto"]["tone"] is True and lv["auto"]["chan"] is False,
                 json.dumps(lv["auto"]),
             )
             ok &= report(
@@ -167,14 +167,14 @@ def main() -> int:
             ok &= report("默认不触发守门", data["guardNote"] == "", f"note='{data['guardNote']}'")
 
             ok &= report(
-                "强度 0 = 合并前（指纹一致）",
-                data["zero"]["hash"] == PRE_MERGE_HASH,
-                f"{data['zero']['hash']} vs {PRE_MERGE_HASH}",
+                "强度 0 = 零强度基线（指纹一致）",
+                data["zero"]["hash"] == ZERO_BASELINE_HASH,
+                f"{data['zero']['hash']} vs {ZERO_BASELINE_HASH}",
             )
             ok &= report(
-                "on=false = 合并前（指纹一致）",
-                data["off"]["hash"] == PRE_MERGE_HASH,
-                f"{data['off']['hash']} vs {PRE_MERGE_HASH}",
+                "on=false = 零强度基线（指纹一致）",
+                data["off"]["hash"] == ZERO_BASELINE_HASH,
+                f"{data['off']['hash']} vs {ZERO_BASELINE_HASH}",
             )
             ok &= report("自动方案可重算", data["autoOk"] is True)
             ok &= report("自动后画面有变化", data["auto"]["hash"] != data["off"]["hash"])

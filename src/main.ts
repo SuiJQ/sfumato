@@ -277,6 +277,8 @@ function setBusy(on: boolean, label = '处理中…'): void {
   stage.setAttribute('aria-busy', on ? 'true' : 'false');
   btnOpen.disabled = on;
   btnExport.disabled = on || !editor.loaded;
+  const compareBtn = document.querySelector<HTMLButtonElement>('#btn-compare');
+  if (compareBtn) compareBtn.disabled = on || !editor.loaded;
   if (on) {
     toast(label, 60000);
     busyToastSeq = toastSeq;
@@ -616,7 +618,7 @@ let compareBackup: { params: ReturnType<() => typeof editor.params>; curve: Floa
   null;
 
 function startCompare(): void {
-  if (!editor.loaded || compareBackup) return;
+  if (busy || !editor.loaded || compareBackup) return;
   compareBackup = { params: editor.params, curve: editor.curve };
   editor.setRaw({ ...IDENTITY }, identityCurve());
   toast('原图（松开返回）', 8000);

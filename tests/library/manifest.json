@@ -1,0 +1,555 @@
+{
+  "version": 1,
+  "created": "2026-12-05",
+  "license": "Unsplash License (https://unsplash.com/license)",
+  "image_count": 24,
+  "images": [
+    {
+      "id": "01_portrait_male",
+      "file": "images/01_portrait_male.jpg",
+      "theme": "portrait",
+      "description": "人像·男性，中性肤色",
+      "tags": [
+        "human",
+        "portrait",
+        "skin_tone",
+        "daylight"
+      ],
+      "challenges": [
+        "skin_tone",
+        "neutral_exposure"
+      ],
+      "width": 934,
+      "height": 1400,
+      "orientation": "portrait",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=1600&q=85&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "02_portrait_female",
+      "file": "images/02_portrait_female.jpg",
+      "theme": "portrait",
+      "description": "人像·女性，暖肤色/暗背景",
+      "tags": [
+        "human",
+        "portrait",
+        "skin_tone",
+        "low_key"
+      ],
+      "challenges": [
+        "skin_tone",
+        "low_key",
+        "background"
+      ],
+      "width": 933,
+      "height": 1400,
+      "orientation": "portrait",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1531123897727-8f129e1688ce?w=1600&q=85&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "03_portrait_backlit",
+      "file": "images/03_portrait_backlit.jpg",
+      "theme": "portrait",
+      "description": "人像·逆光/高动态范围",
+      "tags": [
+        "human",
+        "portrait",
+        "backlit",
+        "high_dynamic_range"
+      ],
+      "challenges": [
+        "backlit",
+        "highlight",
+        "shadow"
+      ],
+      "width": 933,
+      "height": 1400,
+      "orientation": "portrait",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=1400&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "04_group_people",
+      "file": "images/04_group_people.jpg",
+      "theme": "portrait",
+      "description": "多人/合影，复杂人脸",
+      "tags": [
+        "human",
+        "group",
+        "face",
+        "outdoor"
+      ],
+      "challenges": [
+        "multi_face",
+        "detail"
+      ],
+      "width": 1400,
+      "height": 788,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?w=1400&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "05_mountain",
+      "file": "images/05_mountain.jpg",
+      "theme": "landscape",
+      "description": "山脉风景，高光天空",
+      "tags": [
+        "landscape",
+        "mountain",
+        "sky"
+      ],
+      "challenges": [
+        "high_contrast",
+        "shadow",
+        "sky"
+      ],
+      "width": 1400,
+      "height": 934,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1501785888041-af3ef285b470?w=1600&q=85&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "06_lake",
+      "file": "images/06_lake.jpg",
+      "theme": "landscape",
+      "description": "湖面风景，灰雾低饱和",
+      "tags": [
+        "landscape",
+        "lake",
+        "haze",
+        "low_saturation"
+      ],
+      "challenges": [
+        "haze",
+        "low_saturation"
+      ],
+      "width": 1400,
+      "height": 934,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1470770841072-f978cf4d019e?w=1600&q=85&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "07_beach",
+      "file": "images/07_beach.jpg",
+      "theme": "landscape",
+      "description": "海滩日落，粉彩高调",
+      "tags": [
+        "landscape",
+        "beach",
+        "sunset",
+        "pastel"
+      ],
+      "challenges": [
+        "high_key",
+        "pastel",
+        "sky"
+      ],
+      "width": 1400,
+      "height": 931,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=1600&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "08_forest",
+      "file": "images/08_forest.jpg",
+      "theme": "landscape",
+      "description": "森林，暗部与绿色",
+      "tags": [
+        "landscape",
+        "forest",
+        "green",
+        "low_key"
+      ],
+      "challenges": [
+        "low_key",
+        "green",
+        "shadow"
+      ],
+      "width": 1400,
+      "height": 933,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=1600&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "09_snow",
+      "file": "images/09_snow.jpg",
+      "theme": "landscape",
+      "description": "雪地，高光保留",
+      "tags": [
+        "landscape",
+        "snow",
+        "high_key"
+      ],
+      "challenges": [
+        "high_key",
+        "highlight",
+        "white"
+      ],
+      "width": 1050,
+      "height": 1400,
+      "orientation": "portrait",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1478265409131-1f65c88f965c?w=1600&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "10_desert",
+      "file": "images/10_desert.jpg",
+      "theme": "landscape",
+      "description": "沙漠，低纹理/暖色",
+      "tags": [
+        "landscape",
+        "desert",
+        "warm",
+        "texture"
+      ],
+      "challenges": [
+        "texture",
+        "warm",
+        "low_saturation"
+      ],
+      "width": 1400,
+      "height": 927,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1509316785289-025f5b846b35?w=1400&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "11_waterfall",
+      "file": "images/11_waterfall.jpg",
+      "theme": "landscape",
+      "description": "瀑布，长曝光细节",
+      "tags": [
+        "landscape",
+        "waterfall",
+        "long_exposure",
+        "green"
+      ],
+      "challenges": [
+        "water",
+        "green",
+        "detail"
+      ],
+      "width": 1400,
+      "height": 933,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1432405972618-c60b0225b8f9?w=1400&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "12_architecture_highkey",
+      "file": "images/12_architecture_highkey.jpg",
+      "theme": "architecture",
+      "description": "高调建筑，白墙/天空",
+      "tags": [
+        "architecture",
+        "high_key",
+        "white",
+        "urban"
+      ],
+      "challenges": [
+        "high_key",
+        "highlight",
+        "linear"
+      ],
+      "width": 1400,
+      "height": 934,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1487958449943-2429e8be8625?w=1600&q=85&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "13_interior",
+      "file": "images/13_interior.jpg",
+      "theme": "interior",
+      "description": "室内家居，窗光/白纱",
+      "tags": [
+        "interior",
+        "indoor",
+        "window",
+        "home"
+      ],
+      "challenges": [
+        "window_light",
+        "highlight",
+        "white"
+      ],
+      "width": 1400,
+      "height": 934,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?w=1600&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "14_street",
+      "file": "images/14_street.jpg",
+      "theme": "street",
+      "description": "城市街景，色彩/层次",
+      "tags": [
+        "street",
+        "urban",
+        "daylight",
+        "people"
+      ],
+      "challenges": [
+        "mixed_light",
+        "color",
+        "detail"
+      ],
+      "width": 1400,
+      "height": 934,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1449824913935-59a10b8d2000?w=1600&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "15_night_city",
+      "file": "images/15_night_city.jpg",
+      "theme": "night",
+      "description": "夜景城市，霓虹/黑位",
+      "tags": [
+        "night",
+        "urban",
+        "neon",
+        "low_light"
+      ],
+      "challenges": [
+        "low_light",
+        "highlight",
+        "noise"
+      ],
+      "width": 1119,
+      "height": 1400,
+      "orientation": "portrait",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1519501025264-65ba15a82390?w=1600&q=85&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "16_food_plate",
+      "file": "images/16_food_plate.jpg",
+      "theme": "food",
+      "description": "美食盘，暖色高光",
+      "tags": [
+        "food",
+        "plate",
+        "warm",
+        "still_life"
+      ],
+      "challenges": [
+        "warm",
+        "highlight",
+        "texture"
+      ],
+      "width": 1400,
+      "height": 934,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1600&q=85&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "17_coffee",
+      "file": "images/17_coffee.jpg",
+      "theme": "food",
+      "description": "咖啡馆静物，暖光/奶泡",
+      "tags": [
+        "coffee",
+        "indoor",
+        "still_life",
+        "warm"
+      ],
+      "challenges": [
+        "warm",
+        "highlight",
+        "skin_like"
+      ],
+      "width": 1400,
+      "height": 934,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=1600&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "18_market_produce",
+      "file": "images/18_market_produce.jpg",
+      "theme": "food",
+      "description": "市场蔬果，高饱和纹理",
+      "tags": [
+        "food",
+        "market",
+        "produce",
+        "color"
+      ],
+      "challenges": [
+        "saturation",
+        "texture",
+        "mixed_light"
+      ],
+      "width": 1400,
+      "height": 933,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1488459716781-31db52582fe9?w=1400&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "19_cat",
+      "file": "images/19_cat.jpg",
+      "theme": "animal",
+      "description": "宠物猫，毛发/浅色背景",
+      "tags": [
+        "animal",
+        "cat",
+        "pet",
+        "fur"
+      ],
+      "challenges": [
+        "fur",
+        "detail",
+        "highlight"
+      ],
+      "width": 1400,
+      "height": 934,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1518791841217-8f162f1e1131?w=1600&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "20_dog",
+      "file": "images/20_dog.jpg",
+      "theme": "animal",
+      "description": "宠物狗，暗部/毛发",
+      "tags": [
+        "animal",
+        "dog",
+        "pet",
+        "fur"
+      ],
+      "challenges": [
+        "fur",
+        "shadow",
+        "detail"
+      ],
+      "width": 873,
+      "height": 1400,
+      "orientation": "portrait",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1552053831-71594a27632d?w=1400&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "21_car",
+      "file": "images/21_car.jpg",
+      "theme": "automotive",
+      "description": "汽车，深色车漆/金属高光",
+      "tags": [
+        "automotive",
+        "car",
+        "metal",
+        "outdoor"
+      ],
+      "challenges": [
+        "dark_paint",
+        "highlight",
+        "reflection"
+      ],
+      "width": 1400,
+      "height": 934,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=1600&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "22_flower_macro",
+      "file": "images/22_flower_macro.jpg",
+      "theme": "macro",
+      "description": "花卉微距，高饱和/浅景深",
+      "tags": [
+        "macro",
+        "flower",
+        "color",
+        "bokeh"
+      ],
+      "challenges": [
+        "saturation",
+        "highlight",
+        "fine_detail"
+      ],
+      "width": 1400,
+      "height": 934,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1490750967868-88aa4486c946?w=1600&q=85&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "23_product_stilllife",
+      "file": "images/23_product_stilllife.jpg",
+      "theme": "product",
+      "description": "产品静物，背景/高光",
+      "tags": [
+        "product",
+        "still_life",
+        "studio",
+        "bottle"
+      ],
+      "challenges": [
+        "highlight",
+        "white_background",
+        "texture"
+      ],
+      "width": 974,
+      "height": 1400,
+      "orientation": "portrait",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1541643600914-78b084683601?w=1400&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    },
+    {
+      "id": "24_document_text",
+      "file": "images/24_document_text.jpg",
+      "theme": "document",
+      "description": "文档/文字，锐度/白底",
+      "tags": [
+        "document",
+        "text",
+        "white_background",
+        "detail"
+      ],
+      "challenges": [
+        "text",
+        "white_background",
+        "sharpness"
+      ],
+      "width": 1400,
+      "height": 1051,
+      "orientation": "landscape",
+      "source": "Unsplash",
+      "source_url": "https://images.unsplash.com/photo-1455390582262-044cdead277a?w=1400&q=82&fm=jpg&fit=crop",
+      "license": "Unsplash License"
+    }
+  ]
+}

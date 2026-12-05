@@ -28,7 +28,23 @@ import {
 import { IDENTITY, toUniforms } from '../core/constants';
 import { buildCurve, identityCurve } from '../core/curve';
 import { decideModules, resolveParams } from '../core/mapping';
-import { applyPlan, histOf, makePlan, type LevelPlan } from '../core/levels';
+import {
+  applyPlan,
+  guardPlan,
+  histOf,
+  makePlan,
+  masterMap,
+  predictHist,
+  clipPercent,
+  type LevelPlan,
+} from '../core/levels';
+import {
+  autoMicroFor,
+  autoProfileOf,
+  autoStrengthFor,
+  isHighKey,
+  type AutoProfile,
+} from '../core/autoProfile';
 import { decodeFile, thumbnail, type DecodedImage } from '../core/decode';
 import { createGLView, type GLView } from '../gl/context';
 import { Renderer } from '../gl/renderer';
@@ -47,6 +63,8 @@ const GUARD_MAX_RETRIES = 1;
 const HISTORY_LIMIT = 30;
 const NOISE_CROP = 512;
 const GUARD_SOURCE = 1024;
+/** 与导出 Worker 保持同一预算，避免先把 48MP 位图复制一遍。 */
+const MAX_EXPORT_PIXELS = 20_000_000;
 
 /** 局部对比的模糊半径按**原图尺寸**取 mip，保证预览与导出的物理半径一致 */
 export function mipLevelFor(maxDim: number): number {
@@ -100,6 +118,12 @@ export class Editor {
   /** 换图令牌：连续 load 时旧 setImage 不得回写状态 */
   private imageToken = 0;
   private analysisPromise: Promise<void> = Promise.resolve();
+  /** 载图阶段先冻结渲染，等分析 + 自动方案都完成后再一次性出图（用户选择 B）。 */
+  private renderFrozen = false;
+  private analysisState: 'idle' | 'running' | 'ready' | 'failed' = 'idle';
+  private autoProfileValue: AutoProfile = 'general';
+  private autoStrengthValue = 45;
+  private autoMicroBase = 12;
   private faceOptions: FaceOptions;
 
   /** 33³ 风格 LUT（P4） */
@@ -179,6 +203,14 @@ export class Editor {
   /** 色阶的输入分布（过曲线、不过色阶）；未算出时退回源图分布 */
   get levelsHist(): Histograms {
     return this.levelHistValue ?? histOf(this.statsValue);
+  }
+  /** 载图分析状态：用于 UI/验收区分“自动已生效”和“还在等 mask”。 */
+  get analysisStatus(): 'idle' | 'running' | 'ready' | 'failed' {
+    return this.analysisState;
+  }
+  /** 当前自动档位（flat/general/portrait/highKey/night/saturated）。 */
+  get autoProfile(): AutoProfile {
+    return this.autoProfileValue;
   }
   get params(): Params {
     return this.paramsValue;
@@ -287,7 +319,9 @@ export class Editor {
     this.slidersValue = defaultSliders();
     this.levelsValue = defaultLevels();
     this.levelPlanValue = null;
-    this.modulesValue = decideModules(this.statsValue, this.lockedValue, defaultModules());
+    // 先保持无模块，等分析完成后再由 decideModules 写入；避免把人像/夜景模块
+    // 建在 regions 全 0 的中间态上。
+    this.modulesValue = defaultModules();
     this.updateCurve();
 
     this.guardFactor = 1;
@@ -295,19 +329,31 @@ export class Editor {
     this.guardNoteValue = '';
     this.guardBaseline = null;
 
+    // 用户选择 B：等分析完成再出图。renderFrozen 会吞掉 runAnalysis/autoLevels
+    // 过程中的 rAF，最后只渲染一次，避免先闪一帧无 mask 的结果。
+    this.renderFrozen = true;
+    this.analysisState = 'running';
+    this.analysisPromise = this.runAnalysis();
+    try {
+      await this.analysisPromise;
+    } finally {
+      this.renderFrozen = false;
+    }
+    if (token !== this.imageToken) return;
+
+    this.analysisState = this.statsValue.maskQuality === 'none' ? 'failed' : 'ready';
+
+    // 分析已完成，此时 autoProfile / strength / micro 都能看到真实的人脸和区域。
+    await this.autoLevels();
+    if (token !== this.imageToken) return;
+
     this.applyStatsToParams();
     this.fitCanvas();
     this.renderNow();
     this.onChange?.();
 
-    // 默认开启"通透"：先按已渲染的画面算残留方案，强度取默认值。
-    // autoLevels 内部不 await，等价于同步完成，不会让首帧多等一帧。
-    void this.autoLevels();
-
-    // 守门源图与基线（后台，不阻塞首帧）
+    // 守门源图与基线（后台，不阻塞已经完成的首次出图）
     this.guardReady = this.initGuard().catch(() => undefined);
-    // 先出画面，再在后台补 mask：用户永远先看到东西
-    this.analysisPromise = this.runAnalysis();
   }
 
   clear(): void {
@@ -417,10 +463,11 @@ export class Editor {
   reset(): void {
     this.slidersValue = defaultSliders();
     this.lockedValue = new Set();
-    // 默认状态 = 通透开着、按同一张图的方案跑默认强度（不再读一次像素）
-    const base = defaultLevels();
+    // 默认状态 = 通透开着、回到当前图片的场景档位，而不是固定 55。
+    const strength = this.autoStrengthValue;
+    const base = { ...defaultLevels(), strength };
     this.levelsValue = this.levelPlanValue
-      ? applyPlan(base, this.levelPlanValue, base.strength)
+      ? applyPlan(base, this.levelPlanValue, strength, this.autoMicroBase)
       : base;
     this.modulesValue = decideModules(this.statsValue, this.lockedValue, defaultModules());
     this.recompute();
@@ -447,20 +494,106 @@ export class Editor {
   async autoLevels(): Promise<boolean> {
     const stats = this.preLevelStats();
     if (!stats) return false;
-    const plan = makePlan(stats.hist);
+
+    // 场景档位只看分析完成后的 stats；此时 face/regions 才是可信的。
+    const profile = autoProfileOf(this.statsValue);
+    const strength = autoStrengthFor(profile);
+    const microBase = autoMicroFor(this.statsValue, profile);
+    this.autoProfileValue = profile;
+    this.autoStrengthValue = strength;
+    this.autoMicroBase = microBase;
+
+    // makePlan 用“过曲线、不过色阶”的 hist；高调判断必须用原图 stats，
+    // 否则曲线把 p50 拉到 0.5 后会把 architecture 误判成普通图。
+    const rawPlan = makePlan(stats.hist);
+    const plan = guardPlan(rawPlan, this.statsValue);
     this.levelPlanValue = plan;
 
     // 自动化：只有真的偏色才动通道；只有画面确实发灰才补饱和。
-    // 这两条都比"永远全开"更省事，也更不容易把夕阳掰成中性。
+    // cast 必须基于原始 plan 判断，不能基于已被 guardPlan 收紧后的端点；
+    // 否则通道差会被抹平，导致 auto.chan 永远关闭。
     const mid = (r: [number, number]): number => (r[0] + r[1]) / 2;
-    const yMid = mid(plan.y);
-    const cast = (['r', 'g', 'b'] as const).some((k) => Math.abs(mid(plan[k]) - yMid) > 4);
-    const lowChroma = stats.chroma.satP50 < 0.055;
-    this.levelsValue = applyPlan(
-      { ...this.levelsValue, auto: { tone: true, chan: cast, color: lowChroma } },
-      plan,
-      this.levelsValue.strength,
-    );
+    const yMid = mid(rawPlan.y);
+    const channelMids = (['r', 'g', 'b'] as const).map((k) => mid(rawPlan[k]));
+    const cast = channelMids.some((v) => Math.abs(v - yMid) > 4);
+    const chans = ['r', 'g', 'b'] as const;
+    const loValues = [rawPlan.y[0], ...chans.map((k) => rawPlan[k][0])];
+    const hiValues = [rawPlan.y[1], ...chans.map((k) => rawPlan[k][1])];
+    const loSpread = Math.max(...loValues) - Math.min(...loValues);
+    const hiSpread = Math.max(...hiValues) - Math.min(...hiValues);
+    // 通道校正不能 16/16 全关；但也不能让白点差过大。用“宽安全窗”保留
+    // 原来有效的通道色阶，同时拒绝极端三通道拉伸。
+    const chan = cast && loSpread <= 4 && hiSpread <= 10;
+    const lowChroma = this.statsValue.chroma.satP50 < 0.055;
+    const color = lowChroma && profile !== 'highKey';
+
+    const auto = { tone: true, chan, color };
+    let base: Levels = { ...this.levelsValue, strength, auto };
+    const hist = stats.hist.y;
+    const originalMean = this.statsValue.luma.mean;
+    const meanBudget = 0.04;
+
+    const predicted = (lv: Levels): { mean: number; p99: number; clipHi: number } => {
+      const pred = predictHist(hist, masterMap(lv));
+      let total = 0;
+      let sum = 0;
+      for (let i = 0; i < pred.length; i++) {
+        total += pred[i];
+        sum += pred[i] * ((i + 0.5) / 256);
+      }
+      let p99 = 1;
+      if (total > 0) {
+        let acc = 0;
+        for (let i = 0; i < pred.length; i++) {
+          acc += pred[i];
+          if (acc >= total * 0.99) {
+            p99 = (i + 0.5) / 256;
+            break;
+          }
+        }
+      }
+      return {
+        mean: total > 0 ? sum / total : originalMean,
+        p99,
+        clipHi: clipPercent(pred, 0, 252)[1],
+      };
+    };
+
+    // 两道上限同时收：曝光偏移 + 高光溢出。每轮降 30%，最多 4 轮。
+    // 这比单纯调 strength 更直接：先保证原片曝光意图，再保留局部效果。
+    let effective = strength;
+    for (let i = 0; i < 4; i++) {
+      const candidateCheck = applyPlan(base, plan, effective, microBase);
+      const p = predicted(candidateCheck);
+      const exposureBad = Math.abs(p.mean - originalMean) > meanBudget;
+      // 普通图 p99 不应贴到 1.0；高调图允许更高，但也不能全部挤成纯白。
+      const p99Limit = profile === 'highKey' ? 0.985 : 0.975;
+      const highlightBad = p.clipHi > 2 || p.p99 > p99Limit;
+      if (!exposureBad && !highlightBad) break;
+      const next = Math.max(0, Math.round(effective * 0.7));
+      if (next === effective) break;
+      effective = next;
+      base = { ...base, strength: effective };
+    }
+
+    let candidate = applyPlan(base, plan, effective, microBase);
+    const finalPred = predicted(candidate);
+    if (
+      Math.abs(finalPred.mean - originalMean) > meanBudget ||
+      finalPred.clipHi > 2 ||
+      finalPred.p99 > (profile === 'highKey' ? 0.985 : 0.975)
+    ) {
+      // 极端情况：自动 tone 无法在不改变曝光的前提下收敛，宁可回到原片。
+      base = {
+        ...defaultLevels(),
+        strength: effective,
+        auto: { tone: false, chan: false, color: false },
+      };
+      candidate = base;
+    }
+
+    this.autoStrengthValue = effective;
+    this.levelsValue = candidate;
     this.recompute();
     this.requestRender();
     this.onChange?.();
@@ -476,7 +609,7 @@ export class Editor {
       void this.autoLevels();
       return;
     }
-    this.levelsValue = applyPlan(this.levelsValue, this.levelPlanValue, v);
+    this.levelsValue = applyPlan(this.levelsValue, this.levelPlanValue, v, this.autoMicroBase);
     this.recompute();
     this.requestRender();
     this.onChange?.();
@@ -796,14 +929,30 @@ export class Editor {
     await this.waitForAnalysis();
     if (signal?.aborted) return { ok: false, error: '导出已取消' };
     const started = performance.now();
-    const bitmap = await createImageBitmap(image.bitmap);
+    const srcW = image.bitmap.width;
+    const srcH = image.bitmap.height;
+    const exportScale = Math.min(
+      1,
+      this.renderer.maxTextureSize / srcW,
+      this.renderer.maxTextureSize / srcH,
+      Math.sqrt(MAX_EXPORT_PIXELS / (srcW * srcH)),
+    );
+    const outW = Math.max(1, Math.floor(srcW * exportScale));
+    const outH = Math.max(1, Math.floor(srcH * exportScale));
+    const bitmap = exportScale < 0.9999
+      ? await createImageBitmap(image.bitmap, {
+          resizeWidth: outW,
+          resizeHeight: outH,
+          resizeQuality: 'high',
+        })
+      : await createImageBitmap(image.bitmap);
     const mask = this.maskRef ? this.maskRef.data.slice() : null;
     const eyes = this.eyeRef ? this.eyeRef.data.slice() : null;
 
     const result = await exportJpeg({
       bitmap,
-      width: image.width,
-      height: image.height,
+      width: outW,
+      height: outH,
       uniforms: this.uniformsValue.slice(),
       curve: this.curveValue.slice(),
       mask,
@@ -818,6 +967,7 @@ export class Editor {
       signal,
     });
 
+    if (result.ok && outW < srcW) result.downscaled = true;
     this.perfValue = { ...this.perfValue, exportMs: Math.round(performance.now() - started) };
     return result;
   }
@@ -845,6 +995,8 @@ export class Editor {
 
   requestRender(): void {
     this.needsRender = true;
+    // 载图分析期间先不画；setImage 在最后统一 renderNow()，避免无 mask 的中间帧。
+    if (this.renderFrozen) return;
     if (this.raf) return;
     this.raf = requestAnimationFrame(() => {
       this.raf = 0;
@@ -909,13 +1061,21 @@ export class Editor {
   private updateCurve(): void {
     // 只对夜景收敛：实测把夜空 p50 从 0.205 拉到 0.5 会让噪点和青蓝一起爆
     const lift = this.modulesValue.night ? 0.45 : 1;
+    // 高调图不能把 p50 硬拉到 0.5：architecture 的白墙/天空会被压成灰。
+    // 保留原图较高的中间调，交给色阶做小幅整理。
+    const highKey = isHighKey(this.statsValue);
+    // 不再把 p50 硬拉到 0.5。原片曝光优先，曲线只做黑白场锚定；
+    // 高调图同样保留原中间调，由白点/色阶做小幅整理。
+    const baseMid = this.statsValue.luma.p50;
+    const targetMid = Math.min(0.90, Math.max(0.15, baseMid));
+    const highlightTarget = highKey ? 0.97 : 0.95;
     // 曲线作用在 EV 之后：锚点必须折算到同一坐标系；否则中灰会被曝光和曲线各对齐一次。
     const ev = 0.35 * Math.max(-1, Math.min(1, this.slidersValue.bright / 100))
       + (this.modulesValue.night ? 0.12 : 0);
-    const key = `${lift.toFixed(3)}:${ev.toFixed(3)}`;
+    const key = `${lift.toFixed(3)}:${ev.toFixed(3)}:${targetMid.toFixed(3)}:${highlightTarget.toFixed(3)}`;
     if (key === this.curveKey) return;
     this.curveKey = key;
-    this.curveValue = buildCurve(this.statsValue, ev, lift);
+    this.curveValue = buildCurve(this.statsValue, ev, lift, targetMid, highlightTarget);
     this.renderer.setCurve(this.curveValue);
   }
 

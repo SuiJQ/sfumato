@@ -11,6 +11,9 @@ import type { ExportRequest, ExportResult } from '../shared/protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
+/** 软件渲染/大图导出时，超过这个像素数的全尺寸 canvas 很容易把页面拖死。 */
+const MAX_EXPORT_PIXELS = 20_000_000;
+
 ctx.onmessage = async (event: MessageEvent<ExportRequest>) => {
   const req = event.data;
   let renderer: Renderer | null = null;
@@ -27,13 +30,18 @@ ctx.onmessage = async (event: MessageEvent<ExportRequest>) => {
     });
     if (!gl) throw new Error('无法创建导出用的 WebGL2 上下文');
 
-    // 超过硬件纹理上限时等比缩小（极少数 50MP 级图片）
+    // 同时受纹理上限和像素预算约束；否则 48MP 全尺寸 canvas 会直接拖死页面。
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     let { width, height } = req;
     bitmap = req.bitmap;
     let downscaled = false;
-    if (width > maxTex || height > maxTex) {
-      const scale = Math.min(maxTex / width, maxTex / height);
+    const scale = Math.min(
+      1,
+      maxTex / width,
+      maxTex / height,
+      Math.sqrt(MAX_EXPORT_PIXELS / (width * height)),
+    );
+    if (scale < 0.9999) {
       width = Math.max(1, Math.floor(width * scale));
       height = Math.max(1, Math.floor(height * scale));
       const small = new OffscreenCanvas(width, height);

@@ -12,6 +12,7 @@
  */
 
 import type { BoostId, Histograms, Levels, Params, Stats } from './types';
+import { isHighKey } from './autoProfile';
 
 export const LEVELS_CLIP = 0.0015;
 /** 自动拉伸的裁切比例：与源工具的 0.15% 对齐 */
@@ -120,6 +121,47 @@ export interface LevelPlan {
   b: [number, number];
 }
 
+/** 直方图分位；返回到 0..1 的编码域位置。 */
+export function histQuantile(hist: Uint32Array, q: number): number {
+  let total = 0;
+  for (let i = 0; i < hist.length; i++) total += hist[i];
+  if (!total) return 0;
+  const need = Math.max(1, Math.round(total * clamp(q, 0, 1)));
+  let acc = 0;
+  for (let i = 0; i < hist.length; i++) {
+    acc += hist[i];
+    if (acc >= need) return Math.min(1, (i + 0.5) / hist.length);
+  }
+  return 1;
+}
+
+/**
+ * 自动方案的安全护栏。
+ *
+ * 1. 自动白点不能低于 p99.5；高调图额外保 245，避免 architecture 的白墙被压灰。
+ * 2. 自动黑点最多 2，避免为了“通透”把大面积暗部压死。
+ * 3. 通道白点不能比主白点低超过 2 级，否则逐通道拉伸会把天空/肤色带偏。
+ */
+export function guardPlan(plan: LevelPlan, stats: Stats): LevelPlan {
+  const q995 = histQuantile(stats.hist.y, 0.995);
+  const highKey = isHighKey(stats);
+
+  const yLo = Math.min(plan.y[0], 2);
+  let yHi = Math.max(plan.y[1], Math.ceil(q995 * 255));
+  if (highKey) yHi = Math.max(yHi, 245);
+  yHi = Math.min(255, Math.max(yLo + 1, yHi));
+
+  const chHi = (v: number): number => Math.min(255, Math.max(v, yHi - 2));
+  const chLo = (v: number): number => Math.max(0, Math.min(v, yLo + 2));
+
+  return {
+    y: [yLo, yHi],
+    r: [chLo(plan.r[0]), chHi(plan.r[1])],
+    g: [chLo(plan.g[0]), chHi(plan.g[1])],
+    b: [chLo(plan.b[0]), chHi(plan.b[1])],
+  };
+}
+
 /** 四个直方图各算一套自动范围 */
 export function makePlan(hist: Histograms): LevelPlan {
   return {
@@ -130,15 +172,26 @@ export function makePlan(hist: Histograms): LevelPlan {
   };
 }
 
-/** 按强度把自动方案写进 Levels（只动开着的段） */
-export function applyPlan(base: Levels, plan: LevelPlan, strength = base.strength): Levels {
+/**
+ * 按强度把自动方案写进 Levels（只动开着的段）。
+ *
+ * microBase 是“55 强度下的目标 micro”，实际值随强度缩放；
+ * 因此强度 0 时仍然完全旁路，不会留下 1px 的微对比。
+ */
+export function applyPlan(
+  base: Levels,
+  plan: LevelPlan,
+  strength = base.strength,
+  microBase = 17,
+): Levels {
   const out = { ...base, ch: { r: { ...base.ch.r }, g: { ...base.ch.g }, b: { ...base.ch.b } } };
   const t = clamp(strength / 100, 0, 1);
   out.strength = strength;
   if (base.auto.tone) {
     out.lo = Math.round(plan.y[0] * t);
     out.hi = Math.round(255 - (255 - plan.y[1]) * t);
-    out.micro = Math.round(30 * t);
+    const micro = microBase * (t / 0.55);
+    out.micro = Math.round(clamp(micro, 0, 30));
   }
   if (base.auto.chan) {
     (['r', 'g', 'b'] as const).forEach((k) => {

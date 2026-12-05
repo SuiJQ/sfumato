@@ -10,6 +10,8 @@ export interface DecodedImage {
   width: number;
   height: number;
   name: string;
+  /** 超大图在载入时已缩小到安全工作尺寸，避免后续导出复制/GL 崩溃。 */
+  scaled?: boolean;
 }
 
 export class DecodeError extends Error {
@@ -20,6 +22,8 @@ export class DecodeError extends Error {
 }
 
 const MAX_PIXELS = 50_000_000;
+/** 交给编辑器的实际位图上限；超过后先缩小，保证预览/导出不会多持有一份巨图。 */
+const MAX_SOURCE_PIXELS = 20_000_000;
 
 type Sniffed = 'jpeg' | 'png' | null;
 
@@ -74,13 +78,40 @@ async function readHeaderSize(file: File, kind: 'jpeg' | 'png'): Promise<{ w: nu
   return null;
 }
 
+async function decodeViaImageElement(file: File): Promise<ImageBitmap> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    if (typeof img.decode === 'function') {
+      await img.decode();
+    } else {
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('图片解码失败'));
+      });
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('无法创建图片画布');
+    ctx.drawImage(img, 0, 0);
+    return await createImageBitmap(canvas);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export async function decodeFile(file: File): Promise<DecodedImage> {
   const kind = await sniff(file);
-  if (!kind) {
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  if (!kind && !['jpg', 'jpeg', 'png'].includes(ext)) {
     throw new DecodeError('只支持 JPEG / PNG。这个文件的格式无法识别。');
   }
 
-  const header = await readHeaderSize(file, kind);
+  const header = kind ? await readHeaderSize(file, kind) : null;
   if (header && header.w * header.h > MAX_PIXELS) {
     throw new DecodeError(
       `图片太大（${((header.w * header.h) / 1e6).toFixed(1)} MP，${header.w}×${header.h}）。上限是 50 MP。`,
@@ -95,7 +126,13 @@ export async function decodeFile(file: File): Promise<DecodedImage> {
       colorSpaceConversion: 'default',
     });
   } catch {
-    throw new DecodeError('解码失败。可能是 CMYK JPEG、16bit PNG 或文件损坏。');
+    // 某些浏览器/相机 JPEG、带异常元数据的 PNG 会在这里失败；
+    // 用 <img> 路径再解码一次，避免同一张图“有时成功、有时不支持”。
+    try {
+      bitmap = await decodeViaImageElement(file);
+    } catch {
+      throw new DecodeError('解码失败。可能是 CMYK JPEG、16bit PNG 或文件损坏。');
+    }
   }
 
   const pixels = bitmap.width * bitmap.height;
@@ -104,6 +141,19 @@ export async function decodeFile(file: File): Promise<DecodedImage> {
     throw new DecodeError(
       `图片太大（${(pixels / 1e6).toFixed(1)} MP）。上限是 50 MP。`,
     );
+  }
+
+  if (pixels > MAX_SOURCE_PIXELS) {
+    const scale = Math.sqrt(MAX_SOURCE_PIXELS / pixels);
+    const w = Math.max(1, Math.round(bitmap.width * scale));
+    const h = Math.max(1, Math.round(bitmap.height * scale));
+    const small = await createImageBitmap(bitmap, {
+      resizeWidth: w,
+      resizeHeight: h,
+      resizeQuality: 'high',
+    });
+    bitmap.close();
+    return { bitmap: small, width: small.width, height: small.height, name: file.name, scaled: true };
   }
 
   return { bitmap, width: bitmap.width, height: bitmap.height, name: file.name };

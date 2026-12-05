@@ -83,8 +83,20 @@ class Session:
 
     def goto(self, url: str) -> None:
         self.page.goto(url, wait_until="domcontentloaded")
-        # 启动自检先于编辑器创建；等 __grain 就绪，避免测试在自检遮罩上操作。
-        # 自检失败时遮罩会保留并给出原因；让测试继续，由断言报告。
+        # 启动自检通过后需要用户点“进入编辑器”，不再自动跳转。
+        # 测试里显式点击入口；自检失败时没有入口，由断言报告。
+        with contextlib.suppress(Exception):
+            self.page.wait_for_function(
+                """() => {
+                    const enter = document.querySelector('#boot-enter');
+                    return !!(enter && !enter.hidden) ||
+                        !!(window.__grain && window.__grain.editor);
+                }""",
+                timeout=12000,
+            )
+        with contextlib.suppress(Exception):
+            if self.page.locator('#boot-enter').is_visible():
+                self.page.click('#boot-enter')
         with contextlib.suppress(Exception):
             self.page.wait_for_function(
                 "window.__grain && window.__grain.editor", timeout=9000
