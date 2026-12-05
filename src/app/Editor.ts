@@ -3,15 +3,19 @@
  *
  * 职责边界：
  *   · 只负责"状态 → 像素"，UI 通过 onChange 订阅，不做双向绑定
- *   · 重活（分析、导出、守门）全部在 Worker；主线程不做 readPixels
+ *   · 重活（分析、导出、守门）全部在 Worker；自动通透/直方图仍会在主线程对 256–320px 小样做离屏读回
  *   · 守门只拿 Worker 返回的指标做判断，保证与渲染路径完全一致
  */
 
-import { emptyStats, computeStats, estimateNoise } from '../core/stats';
+import { emptyStats, computeStats, estimateNoise, histogramsOf } from '../core/stats';
 import {
   SLIDER_IDS,
+  cloneLevels,
+  defaultLevels,
   defaultModules,
   defaultSliders,
+  type Histograms,
+  type Levels,
   type LockedModules,
   type ModuleId,
   type Modules,
@@ -24,6 +28,7 @@ import {
 import { IDENTITY, toUniforms } from '../core/constants';
 import { buildCurve, identityCurve } from '../core/curve';
 import { decideModules, resolveParams } from '../core/mapping';
+import { applyPlan, histOf, makePlan, type LevelPlan } from '../core/levels';
 import { decodeFile, thumbnail, type DecodedImage } from '../core/decode';
 import { createGLView, type GLView } from '../gl/context';
 import { Renderer } from '../gl/renderer';
@@ -58,6 +63,7 @@ interface Snapshot {
   sliders: Sliders;
   modules: Modules;
   locked: ModuleId[];
+  levels: Levels;
 }
 
 export class Editor {
@@ -67,10 +73,16 @@ export class Editor {
   private image: DecodedImage | null = null;
   private statsValue: Stats = emptyStats();
   private curveValue: Float32Array = identityCurve();
-  private curveLift = -1;
+  private curveKey = '';
   private modulesValue: Modules = defaultModules();
   private lockedValue = new Set<ModuleId>();
   private slidersValue: Sliders = defaultSliders();
+  private levelsValue: Levels = defaultLevels();
+  /** 最近一次"自动通透"算出的目标；强度滑杆复用它，不重复读像素 */
+  private levelPlanValue: LevelPlan | null = null;
+  /** 色阶真正看到的直方图（已过曲线、未过色阶）；UI 用它绘制"当前分布" */
+  private levelHistValue: Histograms | null = null;
+  private histTimer = 0;
   private paramsValue: Params = { ...IDENTITY };
   private uniformsValue = toUniforms(IDENTITY);
   private raf = 0;
@@ -85,6 +97,8 @@ export class Editor {
 
   private analyzer: Analyzer | null = null;
   private analysisToken = 0;
+  /** 换图令牌：连续 load 时旧 setImage 不得回写状态 */
+  private imageToken = 0;
   private analysisPromise: Promise<void> = Promise.resolve();
   private faceOptions: FaceOptions;
 
@@ -156,6 +170,16 @@ export class Editor {
   get sliders(): Sliders {
     return this.slidersValue;
   }
+  get levels(): Levels {
+    return this.levelsValue;
+  }
+  get levelPlan(): LevelPlan | null {
+    return this.levelPlanValue;
+  }
+  /** 色阶的输入分布（过曲线、不过色阶）；未算出时退回源图分布 */
+  get levelsHist(): Histograms {
+    return this.levelHistValue ?? histOf(this.statsValue);
+  }
   get params(): Params {
     return this.paramsValue;
   }
@@ -213,27 +237,56 @@ export class Editor {
   }
 
   async setImage(decoded: DecodedImage): Promise<void> {
+    const token = ++this.imageToken;
     // 换图必须释放上一张位图，否则连续切图会稳定涨内存
     if (this.image) this.image.bitmap.close();
     this.analysisToken++;
     this.setMask(null);
     this.setEyes(null);
     this.history = [];
+    // 换图时丢掉上一张的分析队列，避免旧 MODNet 推理排在前面
+    this.analyzer?.dispose();
+    this.analyzer = null;
 
-    this.renderer.setSource(decoded.bitmap);
+    // 预览纹理必须服从 MAX_TEXTURE_SIZE；超大图的导出仍走原图（导出 Worker 会再按上限缩放）
+    const maxTex = this.renderer.maxTextureSize;
+    const maxDim = Math.max(decoded.width, decoded.height);
+    let preview: ImageBitmap | null = null;
+    if (maxTex > 0 && maxDim > maxTex) {
+      const scale = maxTex / maxDim;
+      preview = await createImageBitmap(decoded.bitmap, {
+        resizeWidth: Math.max(1, Math.round(decoded.width * scale)),
+        resizeHeight: Math.max(1, Math.round(decoded.height * scale)),
+        resizeQuality: 'high',
+      });
+    }
+    if (token !== this.imageToken) {
+      preview?.close();
+      decoded.bitmap.close();
+      return;
+    }
+    try {
+      this.renderer.setSource(preview ?? decoded.bitmap);
+    } finally {
+      preview?.close();
+    }
     this.image = decoded;
 
     const thumb = await thumbnail(decoded.bitmap, ANALYSIS_SIZE);
-    const stats = computeStats(thumb);
+    if (token !== this.imageToken) return;
+    const stats = computeStats(thumb, thumb.width, thumb.height, { noise: false });
 
     // 噪点必须在原始分辨率上估：缩略图的插值会把高频噪声抹平
     stats.noise = { sigma: await this.estimateNoiseNative(decoded.bitmap) };
+    if (token !== this.imageToken) return;
     this.statsValue = stats;
 
-    this.curveLift = -1;
+    this.curveKey = '';
 
     this.lockedValue = new Set();
     this.slidersValue = defaultSliders();
+    this.levelsValue = defaultLevels();
+    this.levelPlanValue = null;
     this.modulesValue = decideModules(this.statsValue, this.lockedValue, defaultModules());
     this.updateCurve();
 
@@ -247,6 +300,10 @@ export class Editor {
     this.renderNow();
     this.onChange?.();
 
+    // 默认开启"通透"：先按已渲染的画面算残留方案，强度取默认值。
+    // autoLevels 内部不 await，等价于同步完成，不会让首帧多等一帧。
+    void this.autoLevels();
+
     // 守门源图与基线（后台，不阻塞首帧）
     this.guardReady = this.initGuard().catch(() => undefined);
     // 先出画面，再在后台补 mask：用户永远先看到东西
@@ -254,6 +311,7 @@ export class Editor {
   }
 
   clear(): void {
+    this.imageToken++;
     this.analysisToken++;
     this.guardSourceToken++;
     this.guardCheckToken++;
@@ -264,6 +322,15 @@ export class Editor {
     this.image = null;
     this.statsValue = emptyStats();
     this.paramsValue = { ...IDENTITY };
+    this.levelsValue = defaultLevels();
+    this.levelPlanValue = null;
+    this.levelHistValue = null;
+    this.facesValue = [];
+    this.curveValue = identityCurve();
+    this.curveKey = '';
+    this.renderer.setCurve(this.curveValue);
+    this.modulesValue = defaultModules();
+    this.slidersValue = defaultSliders();
     this.uniformsValue = toUniforms(IDENTITY);
     this.guardBaseline = null;
     this.history = [];
@@ -282,6 +349,7 @@ export class Editor {
   }
 
   dispose(): void {
+    this.imageToken++;
     this.analysisToken++;
     this.guardSourceToken++;
     this.guardCheckToken++;
@@ -303,6 +371,7 @@ export class Editor {
       sliders: { ...this.slidersValue },
       modules: { ...this.modulesValue },
       locked: [...this.lockedValue],
+      levels: cloneLevels(this.levelsValue),
     });
     if (this.history.length > HISTORY_LIMIT) this.history.shift();
   }
@@ -313,6 +382,7 @@ export class Editor {
     this.slidersValue = { ...prev.sliders };
     this.modulesValue = { ...prev.modules };
     this.lockedValue = new Set(prev.locked);
+    this.levelsValue = cloneLevels(prev.levels);
     this.recompute();
     this.requestRender();
     this.onChange?.();
@@ -347,10 +417,107 @@ export class Editor {
   reset(): void {
     this.slidersValue = defaultSliders();
     this.lockedValue = new Set();
+    // 默认状态 = 通透开着、按同一张图的方案跑默认强度（不再读一次像素）
+    const base = defaultLevels();
+    this.levelsValue = this.levelPlanValue
+      ? applyPlan(base, this.levelPlanValue, base.strength)
+      : base;
     this.modulesValue = decideModules(this.statsValue, this.lockedValue, defaultModules());
     this.recompute();
     this.requestRender();
     this.onChange?.();
+  }
+
+  // ---------- 直方图去灰 ----------
+
+  /** 手动改动（拖把手 / 滑杆）。不自动重算方案，所见即所得 */
+  setLevels(next: Levels): void {
+    this.levelsValue = cloneLevels(next);
+    this.recompute();
+    this.requestRender();
+    this.onChange?.();
+  }
+
+  /**
+   * 自动通透：先按"色阶的输入"渲一次（旁路色阶），再算黑/白场与偏色。
+   *
+   * 不能按原图算（万金油已经拉过一次，会重复拉伸），也不能按最终输出算
+   * （会把自己的结果再算一遍，形成自激）；取两者之间的那一帧最稳。
+   */
+  async autoLevels(): Promise<boolean> {
+    const stats = this.preLevelStats();
+    if (!stats) return false;
+    const plan = makePlan(stats.hist);
+    this.levelPlanValue = plan;
+
+    // 自动化：只有真的偏色才动通道；只有画面确实发灰才补饱和。
+    // 这两条都比"永远全开"更省事，也更不容易把夕阳掰成中性。
+    const mid = (r: [number, number]): number => (r[0] + r[1]) / 2;
+    const yMid = mid(plan.y);
+    const cast = (['r', 'g', 'b'] as const).some((k) => Math.abs(mid(plan[k]) - yMid) > 4);
+    const lowChroma = stats.chroma.satP50 < 0.055;
+    this.levelsValue = applyPlan(
+      { ...this.levelsValue, auto: { tone: true, chan: cast, color: lowChroma } },
+      plan,
+      this.levelsValue.strength,
+    );
+    this.recompute();
+    this.requestRender();
+    this.onChange?.();
+    return true;
+  }
+
+  /** 强度滑杆：复用上一次的方案，不重复读像素 */
+  setLevelsStrength(value: number): void {
+    const v = Math.max(0, Math.min(100, Math.round(value)));
+    this.levelsValue = { ...this.levelsValue, strength: v };
+    if (!this.levelPlanValue) {
+      // 还没算过方案（例如刚归零）：先算一次，保证滑杆立刻有反应
+      void this.autoLevels();
+      return;
+    }
+    this.levelsValue = applyPlan(this.levelsValue, this.levelPlanValue, v);
+    this.recompute();
+    this.requestRender();
+    this.onChange?.();
+  }
+
+  private outputPixels(
+    width: number,
+    override?: Partial<Params>,
+  ): { data: Uint8ClampedArray; width: number; height: number } | null {
+    const dims = this.renderer.size;
+    if (!dims) return null;
+    const w = Math.max(16, Math.round(width));
+    const h = Math.max(16, Math.round((width * dims.height) / dims.width));
+    const params = override ? { ...this.paramsValue, ...override } : this.paramsValue;
+    const data = new Uint8ClampedArray(this.renderPixels(w, h, params, this.curveValue));
+    return { data, width: w, height: h };
+  }
+
+  /** 色阶阶段的输入统计：旁路色阶渲一次（320px，只在计算方案时发生） */
+  private preLevelStats(): Stats | null {
+    const px = this.outputPixels(320, { levelsAmt: 0 });
+    if (!px) return null;
+    const img = new ImageData(px.width, px.height);
+    img.data.set(px.data);
+    const stats = computeStats(img, px.width, px.height, { noise: false });
+    this.levelHistValue = stats.hist;
+    return stats;
+  }
+
+  /** 滑杆/模块变化后，延迟刷新直方图底图（不参与渲染，纯 UI） */
+  private scheduleLevelHist(): void {
+    if (!this.image) return;
+    if (this.histTimer) window.clearTimeout(this.histTimer);
+    this.histTimer = window.setTimeout(() => {
+      this.histTimer = 0;
+      if (!this.image) return;
+      const px = this.outputPixels(256, { levelsAmt: 0 });
+      if (!px) return;
+      this.levelHistValue = histogramsOf(px.data, px.width, px.height);
+      this.onChange?.();
+    }, 260);
   }
 
   toPreset(name: string): Preset {
@@ -360,6 +527,7 @@ export class Editor {
       [...this.lockedValue],
       this.slidersValue,
       this.lutRef?.id ?? null,
+      this.levelsValue,
     );
   }
 
@@ -367,6 +535,8 @@ export class Editor {
     this.slidersValue = { ...preset.sliders };
     this.modulesValue = { ...preset.modules };
     this.lockedValue = new Set(preset.locked);
+    this.levelsValue = preset.levels ? cloneLevels(preset.levels) : defaultLevels();
+    this.levelPlanValue = null;
     this.recompute();
     this.requestRender();
     this.onChange?.();
@@ -495,8 +665,9 @@ export class Editor {
     if (!baseline || !this.guardClient || !this.image) return;
 
     const sourceToken = this.guardSourceToken;
+    const checkToken = this.guardCheckToken;
     const metrics = await this.guardClient.check(this.uniformsValue, this.curveValue, GUARD_SIZE);
-    if (sourceToken !== this.guardSourceToken || !metrics) return;
+    if (sourceToken !== this.guardSourceToken || checkToken !== this.guardCheckToken || !metrics) return;
 
     const verdict = judge(baseline, metrics);
     if (verdict.ok) {
@@ -558,7 +729,6 @@ export class Editor {
       eyeR: f.eyeR.map(([x, y]) => [x, y] as [number, number]),
     }));
 
-    this.facesValue = polygons;
     let mask;
     try {
       mask = await this.analyzer.analyze(thumb, polygons);
@@ -568,6 +738,7 @@ export class Editor {
     }
 
     if (token !== this.analysisToken) return;
+    this.facesValue = polygons;
 
     this.statsValue = {
       ...this.statsValue,
@@ -617,10 +788,13 @@ export class Editor {
   // ---------- 导出 ----------
 
   /** 导出：全分辨率、JPEG。位图与会话解耦，避免 transfer 破坏预览。 */
-  async exportJpeg(quality = 0.93): Promise<ExportResult> {
+  async exportJpeg(quality = 0.93, signal?: AbortSignal): Promise<ExportResult> {
     const image = this.image;
     if (!image) return { ok: false, error: '尚未载入图片' };
 
+    if (signal?.aborted) return { ok: false, error: '导出已取消' };
+    await this.waitForAnalysis();
+    if (signal?.aborted) return { ok: false, error: '导出已取消' };
     const started = performance.now();
     const bitmap = await createImageBitmap(image.bitmap);
     const mask = this.maskRef ? this.maskRef.data.slice() : null;
@@ -639,7 +813,9 @@ export class Editor {
       eyeWidth: this.eyeRef?.width ?? 1,
       eyeHeight: this.eyeRef?.height ?? 1,
       lut: this.lutRef ? this.lutRef.data.slice() : null,
+      lutSize: this.lutRef?.size ?? 33,
       quality,
+      signal,
     });
 
     this.perfValue = { ...this.perfValue, exportMs: Math.round(performance.now() - started) };
@@ -709,6 +885,7 @@ export class Editor {
       this.slidersValue,
       undefined,
       this.guardFactor,
+      this.levelsValue,
     );
     this.paramsValue = { ...base, mipLevel: mipLevelFor(maxDim) };
     this.uniformsValue = toUniforms(this.paramsValue);
@@ -716,6 +893,8 @@ export class Editor {
 
   /** 用户驱动的变更：重置守门系数并安排一次自检 */
   private recompute(): void {
+    this.guardCheckToken++;
+    this.scheduleLevelHist();
     this.guardFactor = 1;
     this.guardRetries = 0;
     this.updateCurve();
@@ -730,9 +909,13 @@ export class Editor {
   private updateCurve(): void {
     // 只对夜景收敛：实测把夜空 p50 从 0.205 拉到 0.5 会让噪点和青蓝一起爆
     const lift = this.modulesValue.night ? 0.45 : 1;
-    if (lift === this.curveLift) return;
-    this.curveLift = lift;
-    this.curveValue = buildCurve(this.statsValue, 0, lift);
+    // 曲线作用在 EV 之后：锚点必须折算到同一坐标系；否则中灰会被曝光和曲线各对齐一次。
+    const ev = 0.35 * Math.max(-1, Math.min(1, this.slidersValue.bright / 100))
+      + (this.modulesValue.night ? 0.12 : 0);
+    const key = `${lift.toFixed(3)}:${ev.toFixed(3)}`;
+    if (key === this.curveKey) return;
+    this.curveKey = key;
+    this.curveValue = buildCurve(this.statsValue, ev, lift);
     this.renderer.setCurve(this.curveValue);
   }
 
@@ -755,7 +938,8 @@ export class Editor {
 
   private handleResize(): void {
     if (!this.image) return;
-    this.fitCanvas();
+    if (this.zoom === 'actual') this.setZoom('actual');
+    else this.fitCanvas();
     this.requestRender();
   }
 

@@ -17,6 +17,7 @@ export class Analyzer {
   private worker: Worker;
   private queue: Promise<unknown> = Promise.resolve();
   private disposed = false;
+  private currentReject: ((err: Error) => void) | null = null;
 
   constructor(options: { wasmBase?: string; modelUrl?: string } = {}) {
     this.worker = new Worker(new URL('../workers/analyze.worker.ts', import.meta.url), {
@@ -44,17 +45,39 @@ export class Analyzer {
           return;
         }
 
-        const onMessage = (e: MessageEvent<AnalyzeResult>): void => {
+        let settled = false;
+        const cleanup = (): void => {
           this.worker.removeEventListener('message', onMessage);
+          this.worker.removeEventListener('error', onError);
+          clearTimeout(timer);
+        };
+        const fail = (err: unknown): void => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (this.currentReject === fail) this.currentReject = null;
+          try { bitmap.close(); } catch { /* 已被 Worker close */ }
+          reject(err instanceof Error ? err : new Error(String(err)));
+        };
+        this.currentReject = fail;
+        const onMessage = (e: MessageEvent<AnalyzeResult>): void => {
+          if (settled) return;
           if (!e.data.ok || !e.data.mask) {
-            bitmap.close();
-            reject(new Error(e.data.error ?? '分析失败'));
+            fail(new Error(e.data.error ?? '分析失败'));
             return;
           }
+          settled = true;
+          cleanup();
+          if (this.currentReject === fail) this.currentReject = null;
           resolve(e.data.mask);
         };
+        const onError = (e: ErrorEvent): void => {
+          fail(new Error(e.message || '分析线程出错'));
+        };
+        const timer = setTimeout(() => fail(new Error('分析超时（20s）')), 20000);
 
         this.worker.addEventListener('message', onMessage);
+        this.worker.addEventListener('error', onError);
         const request: AnalyzeRequest = {
           bitmap,
           width: bitmap.width,
@@ -62,7 +85,11 @@ export class Analyzer {
           faces,
         };
         // 注意：bitmap 在 Worker 内部会被 close()，这里不再持有
-        this.worker.postMessage(request, [bitmap]);
+        try {
+          this.worker.postMessage(request, [bitmap]);
+        } catch (err) {
+          fail(err);
+        }
       });
 
     const next = this.queue.then(run, run);
@@ -72,6 +99,8 @@ export class Analyzer {
 
   dispose(): void {
     this.disposed = true;
+    this.currentReject?.(new Error('分析器已释放'));
+    this.currentReject = null;
     this.worker.terminate();
   }
 }

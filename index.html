@@ -3,27 +3,450 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
     <title>Sfumato · 修图</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111214'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23e0a45a'/%3E%3C/svg%3E" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111214'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23e0a45a'/%3E%3C/svg%3E" />
+    <style>
+      /* 启动自检：内联样式，保证 JS/CSS 到达前就能看到完整界面 */
+      html, body { margin: 0; background: #0b0c0f; }
+      body.booting { overflow: hidden; }
+      body.booting #app { visibility: hidden; }
+      .boot {
+        --boot-fg: #eef0f3;
+        --boot-dim: #9aa1ac;
+        --boot-mute: #6b727d;
+        --boot-line: #2c3138;
+        --boot-acc: #e8ad63;
+        --boot-ok: #6fbf8f;
+        --boot-warn: #e6b35f;
+        --boot-bad: #e06c6c;
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        overflow: hidden;
+        isolation: isolate;
+        color: var(--boot-fg);
+        font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+              "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        background: #0b0c0f;
+      }
+      .boot[hidden] { display: none !important; }
+      .boot *, .boot *::before, .boot *::after { box-sizing: border-box; }
+      .boot-aurora {
+        position: absolute;
+        inset: -25%;
+        z-index: -2;
+        background:
+          radial-gradient(36% 42% at 22% 18%, #2b3b4a 0%, transparent 70%),
+          radial-gradient(34% 36% at 78% 76%, #4a2f1b 0%, transparent 70%),
+          radial-gradient(30% 30% at 55% 42%, #1c2a35 0%, transparent 72%);
+        filter: blur(42px);
+        opacity: .9;
+        animation: boot-drift 14s ease-in-out infinite alternate;
+      }
+      .boot-grid {
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background-image:
+          linear-gradient(#ffffff08 1px, transparent 1px),
+          linear-gradient(90deg, #ffffff08 1px, transparent 1px);
+        background-size: 44px 44px;
+        mask-image: radial-gradient(circle at 50% 46%, #000 0%, transparent 72%);
+        -webkit-mask-image: radial-gradient(circle at 50% 46%, #000 0%, transparent 72%);
+        opacity: .55;
+      }
+      .boot-card {
+        position: relative;
+        width: min(560px, 100%);
+        max-height: calc(100dvh - 48px);
+        overflow: auto;
+        padding: 24px 26px 20px;
+        border: 1px solid var(--boot-line);
+        border-radius: 22px;
+        background: linear-gradient(180deg, #1a1d23f5, #0f1115fa);
+        box-shadow: 0 40px 110px #000c, 0 0 0 1px #ffffff08 inset, 0 1px 0 #ffffff12 inset;
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        transition: border-color .35s, box-shadow .35s, opacity .42s, transform .42s;
+      }
+      .boot-card::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        background: radial-gradient(90% 50% at 50% 0%, #ffffff09, transparent 60%);
+      }
+      .boot-scan {
+        position: absolute;
+        top: -35%;
+        left: -10%;
+        right: -10%;
+        height: 34%;
+        z-index: 0;
+        pointer-events: none;
+        background: linear-gradient(180deg, transparent, #e8ad6314, transparent);
+        animation: boot-scan 3.6s cubic-bezier(.4, 0, .2, 1) infinite;
+      }
+      .boot-top {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .boot-logo { display: flex; align-items: center; gap: 9px; font-weight: 650; letter-spacing: .2px; }
+      .boot-mark {
+        width: 20px; height: 20px; border-radius: 7px;
+        background: conic-gradient(from 210deg, #f2a65a, #d2703a, #5ec8c0, #3b6fd4, #f2a65a);
+        box-shadow: 0 0 18px #e8ad6355, inset 0 0 0 1px #ffffff22;
+      }
+      .boot-tag {
+        padding: 4px 8px;
+        border: 1px solid #3a3f48;
+        border-radius: 999px;
+        color: var(--boot-mute);
+        font-size: 10px;
+        letter-spacing: .06em;
+      }
+      .boot-stage {
+        position: relative;
+        width: 126px;
+        height: 126px;
+        margin: 17px auto 9px;
+      }
+      .boot-orb {
+        position: absolute;
+        inset: 20px;
+        border-radius: 50%;
+        background:
+          radial-gradient(circle at 34% 28%, #ffe1b3 0%, #e8ad63 22%, #b86b2f 52%, #3a2413 78%, #15171b 100%);
+        box-shadow:
+          0 0 44px #e8ad6355,
+          0 0 90px #e8ad6322,
+          inset -8px -12px 24px #0008,
+          inset 6px 6px 18px #ffffff22;
+        animation: boot-breathe 3s ease-in-out infinite;
+      }
+      .boot-orb::after {
+        content: "";
+        position: absolute;
+        left: 24%; top: 18%;
+        width: 22%; height: 16%;
+        border-radius: 50%;
+        background: #fff8e8aa;
+        filter: blur(3px);
+        transform: rotate(-22deg);
+      }
+      .boot-ring {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        transform: rotate(-90deg);
+      }
+      .boot-ring .track { fill: none; stroke: #2c3138; stroke-width: 4; }
+      .boot-ring .fill {
+        fill: none;
+        stroke: var(--boot-acc);
+        stroke-width: 4;
+        stroke-linecap: round;
+        stroke-dasharray: 326.73;
+        stroke-dashoffset: 326.73;
+        transition: stroke-dashoffset .4s cubic-bezier(.3, .8, .3, 1), stroke .3s;
+        filter: drop-shadow(0 0 5px #e8ad6366);
+      }
+      .boot-pct {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        font-size: 25px;
+        font-weight: 650;
+        letter-spacing: -.03em;
+        font-variant-numeric: tabular-nums;
+        text-shadow: 0 1px 8px #000a;
+      }
+      .boot-pct span { margin-left: 1px; font-size: 11px; font-weight: 500; color: var(--boot-mute); }
+      .boot-title {
+        position: relative;
+        z-index: 1;
+        margin: 0;
+        text-align: center;
+        font-size: 21px;
+        line-height: 1.25;
+        font-weight: 650;
+        letter-spacing: -.01em;
+      }
+      .boot-sub {
+        position: relative;
+        z-index: 1;
+        min-height: 18px;
+        margin: 5px 0 14px;
+        text-align: center;
+        font-size: 11.5px;
+        color: var(--boot-dim);
+      }
+      .boot-checks {
+        position: relative;
+        z-index: 1;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px 10px;
+        margin: 0;
+        padding: 10px;
+        list-style: none;
+        border: 1px solid #23272d;
+        border-radius: 12px;
+        background: #0b0d10a8;
+      }
+      .boot-check {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+        padding: 4px 5px;
+        border-radius: 7px;
+        color: var(--boot-dim);
+        font-size: 11px;
+        transition: background .2s, color .2s, opacity .2s;
+      }
+      .boot-check.pending { opacity: .62; }
+      .boot-check.pass { color: #c7d7cf; }
+      .boot-check.warn { color: #e6cf9e; background: #e6b35f0d; }
+      .boot-check.fail { color: #f0c0c0; background: #e06c6c14; }
+      .boot-ico {
+        position: relative;
+        flex: none;
+        width: 14px;
+        height: 14px;
+        border: 1px solid #3a4048;
+        border-radius: 50%;
+      }
+      .boot-check.pending .boot-ico::after {
+        content: "";
+        position: absolute;
+        inset: -2px;
+        border: 1.5px solid transparent;
+        border-top-color: var(--boot-acc);
+        border-radius: 50%;
+        animation: boot-spin .85s linear infinite;
+      }
+      .boot-check.pass .boot-ico { border-color: var(--boot-ok); background: var(--boot-ok); }
+      .boot-check.pass .boot-ico::after {
+        content: "";
+        position: absolute;
+        left: 4px; top: 2px;
+        width: 4px; height: 7px;
+        border-right: 1.5px solid #0b0c0f;
+        border-bottom: 1.5px solid #0b0c0f;
+        transform: rotate(42deg);
+      }
+      .boot-check.warn .boot-ico { border-color: var(--boot-warn); }
+      .boot-check.warn .boot-ico::after {
+        content: "!";
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        color: var(--boot-warn);
+        font-size: 10px;
+        font-weight: 700;
+      }
+      .boot-check.fail .boot-ico { border-color: var(--boot-bad); background: var(--boot-bad); }
+      .boot-check.fail .boot-ico::after {
+        content: "×";
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        color: #1b0d0d;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .boot-label {
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .boot-msg {
+        margin-left: auto;
+        max-width: 96px;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        color: var(--boot-mute);
+        font-size: 9.5px;
+        font-variant-numeric: tabular-nums;
+      }
+      .boot-check.pass .boot-msg { color: #7f9a8b; }
+      .boot-check.warn .boot-msg { color: #b99b63; }
+      .boot-check.fail .boot-msg { color: #d08a8a; }
+      .boot-gpu {
+        position: relative;
+        z-index: 1;
+        margin-top: 9px;
+        padding: 7px 9px;
+        overflow: hidden;
+        border: 1px solid #23272d;
+        border-radius: 8px;
+        background: #0a0c0f;
+        color: var(--boot-mute);
+        font-size: 10px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .boot-foot {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 8px;
+        color: #565c66;
+        font-size: 9.5px;
+      }
+      .boot-actions {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        justify-content: center;
+        gap: 8px;
+        margin-top: 12px;
+      }
+      .boot-actions[hidden], .boot-detail[hidden] { display: none !important; }
+      .boot-btn {
+        appearance: none;
+        min-height: 32px;
+        padding: 0 12px;
+        border: 1px solid #3a4048;
+        border-radius: 8px;
+        background: #1a1d23;
+        color: var(--boot-fg);
+        font: inherit;
+        font-size: 11.5px;
+        cursor: pointer;
+      }
+      .boot-btn:hover { background: #242830; border-color: #4a515c; }
+      .boot-btn.primary { border-color: #c98d47; background: linear-gradient(180deg, #f0b978, #dfa055); color: #241608; font-weight: 650; }
+      .boot-btn.primary:hover { filter: brightness(1.06); }
+      .boot-btn:focus-visible { outline: 2px solid var(--boot-acc); outline-offset: 2px; }
+      .boot-detail {
+        position: relative;
+        z-index: 1;
+        max-height: 150px;
+        margin: 10px 0 0;
+        padding: 9px;
+        overflow: auto;
+        border: 1px solid #23272d;
+        border-radius: 8px;
+        background: #07090b;
+        color: #8e96a2;
+        font: 9.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        white-space: pre-wrap;
+      }
+      .boot.is-ok .boot-card { border-color: #3c5a49; box-shadow: 0 40px 110px #000c, 0 0 0 1px #6fbf8f18 inset; }
+      .boot.is-ok .boot-ring .fill { stroke: var(--boot-ok); }
+      .boot.is-ok .boot-pct { color: #d9efe3; }
+      .boot.is-fail .boot-card { border-color: #6b3a3a; box-shadow: 0 40px 110px #000c, 0 0 0 1px #e06c6c18 inset; }
+      .boot.is-fail .boot-ring .fill { stroke: var(--boot-bad); }
+      .boot.is-fail .boot-pct { color: #f0c0c0; }
+      .boot.is-leaving { opacity: 0; transform: translateY(-6px) scale(.986); pointer-events: none; }
+      .boot { transition: opacity .42s ease, transform .42s ease; }
+
+      @keyframes boot-spin { to { transform: rotate(360deg); } }
+      @keyframes boot-scan { 0% { transform: translateY(0); opacity: 0; } 18% { opacity: 1; } 75% { opacity: .5; } 100% { transform: translateY(420%); opacity: 0; } }
+      @keyframes boot-breathe { 0%, 100% { transform: scale(1); filter: saturate(1); } 50% { transform: scale(1.035); filter: saturate(1.12); } }
+      @keyframes boot-drift { from { transform: translate3d(-2%, -1%, 0) scale(1); } to { transform: translate3d(2%, 1.5%, 0) scale(1.04); } }
+
+      @media (max-width: 560px) {
+        .boot { padding: 12px; }
+        .boot-card { padding: 20px 18px 16px; border-radius: 18px; }
+        .boot-stage { width: 104px; height: 104px; margin-top: 12px; }
+        .boot-pct { font-size: 21px; }
+        .boot-title { font-size: 19px; }
+        .boot-checks { grid-template-columns: 1fr; gap: 2px; }
+        .boot-msg { max-width: 140px; }
+        .boot-foot { font-size: 9px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .boot *, .boot *::before, .boot *::after { animation: none !important; transition: none !important; }
+      }
+    </style>
   </head>
-  <body>
+  <body class="booting">
+    <div id="boot" class="boot" role="dialog" aria-modal="true" aria-labelledby="boot-title" aria-busy="true">
+      <div class="boot-aurora" aria-hidden="true"></div>
+      <div class="boot-grid" aria-hidden="true"></div>
+      <div class="boot-card">
+        <div class="boot-scan" aria-hidden="true"></div>
+        <div class="boot-top">
+          <div class="boot-logo"><span class="boot-mark"></span><span>Sfumato</span></div>
+          <span class="boot-tag">本机自检</span>
+        </div>
+
+        <div class="boot-stage" aria-hidden="true">
+          <div class="boot-orb"></div>
+          <svg class="boot-ring" viewBox="0 0 120 120">
+            <circle class="track" cx="60" cy="60" r="52"></circle>
+            <circle id="boot-ring-fill" class="fill" cx="60" cy="60" r="52"></circle>
+          </svg>
+          <div class="boot-pct" id="boot-pct">0<span>%</span></div>
+        </div>
+
+        <h1 class="boot-title" id="boot-title">正在唤醒显卡</h1>
+        <p class="boot-sub" id="boot-sub" aria-live="polite">检查 WebGL2、着色器、纹理与图片管线…</p>
+
+        <ul class="boot-checks" id="boot-checks"></ul>
+        <div class="boot-gpu" id="boot-gpu">正在读取 GPU 信息…</div>
+
+        <div class="boot-foot">
+          <span>通常 &lt; 2 秒</span>
+          <span>全部在本机完成 · 不上传图片</span>
+        </div>
+
+        <div class="boot-actions" id="boot-actions" hidden>
+          <button class="boot-btn primary" id="boot-retry" type="button">重新检查</button>
+          <button class="boot-btn" id="boot-detail-btn" type="button">查看详情</button>
+        </div>
+        <pre class="boot-detail" id="boot-detail" hidden></pre>
+      </div>
+    </div>
+
     <div id="app">
-      <header class="toolbar">
-        <button id="btn-open" class="btn primary" type="button">打开图片</button>
-        <span id="filename" class="filename"></span>
-        <span id="toast" class="toast hidden" role="status" aria-live="polite"></span>
-        <span class="spacer"></span>
-        <button id="btn-zoom" class="btn" type="button" title="切换 适应窗口 / 1:1">适应</button>
-        <button id="btn-undo" class="btn" type="button" title="撤销 (Ctrl+Z)" disabled>撤销</button>
-        <button id="btn-reset" class="btn" type="button" title="重置全部调整 (Ctrl+Shift+Z)" disabled>重置</button>
-        <button id="btn-export" class="btn primary" type="button" disabled>导出 JPEG</button>
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-name">Sfumato</span>
+        </div>
+
+        <div class="toolbar-main">
+          <button id="btn-open" class="btn primary" type="button">打开图片</button>
+          <span id="filename" class="filename"></span>
+          <span id="toast" class="toast hidden" role="status" aria-live="polite"></span>
+        </div>
+
+        <div class="toolbar-actions">
+          <button id="btn-compare" class="btn ghost" type="button" title="按住看原图（快捷键 \）">按住对比</button>
+          <button id="btn-zoom" class="btn ghost" type="button" title="切换 适应窗口 / 1:1">适应</button>
+          <button id="btn-undo" class="btn ghost" type="button" title="撤销 (Ctrl+Z)" disabled>撤销</button>
+          <button id="btn-reset" class="btn ghost" type="button" title="全部重置 (Ctrl+Shift+Z)" disabled>重置</button>
+          <button id="btn-export" class="btn primary" type="button" disabled>导出 JPEG</button>
+        </div>
       </header>
 
       <main class="stage" id="stage">
-        <canvas id="view"></canvas>
+        <canvas id="view" role="img" aria-label="图片预览"></canvas>
         <div id="empty" class="empty">
           <p class="empty-title">拖入一张照片</p>
-          <p class="empty-sub">JPEG / PNG · 或按 Ctrl+V 粘贴 · 可多选批量</p>
+          <p class="empty-sub">JPEG / PNG · Ctrl+V 粘贴 · 可多选批量 · 全部本地处理</p>
         </div>
       </main>
 
@@ -32,28 +455,41 @@
           <span id="notice-text" class="notice-text"></span>
           <button id="notice-close" class="notice-close" type="button" aria-label="关闭提示">×</button>
         </div>
+
+        <div id="levels-host"></div>
+
         <section class="panel-block">
-          <h2 class="panel-title">可选项</h2>
-          <div id="modules" class="modules"></div>
+          <details class="fold" open>
+            <summary><span class="panel-title">可选项</span><span class="fold-hint">自动判断 · 双击交还</span></summary>
+            <div id="modules" class="modules"></div>
+          </details>
         </section>
+
         <section class="panel-block">
-          <h2 class="panel-title">预设</h2>
-          <div id="presets" class="presets"></div>
-          <div class="preset-actions">
-            <button id="btn-preset-save" class="btn small" type="button">存为预设</button>
-            <button id="btn-preset-import" class="btn small" type="button">导入</button>
-            <button id="btn-preset-export" class="btn small" type="button">导出</button>
-          </div>
+          <details class="fold" open>
+            <summary><span class="panel-title">预设</span><span class="fold-hint" id="preset-count"></span></summary>
+            <div id="presets" class="presets"></div>
+            <div class="preset-actions">
+              <button id="btn-preset-save" class="link" type="button">存为预设</button>
+              <button id="btn-preset-import" class="link" type="button">导入</button>
+              <button id="btn-preset-export" class="link" type="button">导出</button>
+            </div>
+          </details>
         </section>
+
         <section class="panel-block">
-          <h2 class="panel-title">风格</h2>
-          <div id="luts" class="presets"></div>
-          <div class="preset-actions">
-            <button id="btn-lut-import" class="btn small" type="button">导入 .cube</button>
-            <button id="btn-lut-learn" class="btn small" type="button">从参考图学习</button>
-            <button id="btn-lut-export" class="btn small" type="button">导出 .cube</button>
-          </div>
+          <details class="fold" open>
+            <summary><span class="panel-title">风格</span><span class="fold-hint" id="lut-count"></span></summary>
+            <div id="luts" class="presets"></div>
+            <div class="preset-actions">
+              <button id="btn-lut-import" class="link" type="button">导入 .cube</button>
+              <button id="btn-lut-learn" class="link" type="button">从参考图学习</button>
+              <button id="btn-lut-export" class="link" type="button">导出 .cube</button>
+            </div>
+          </details>
         </section>
+
+        <p class="panel-foot">全部在本机完成 · 无后端 · 无网络请求</p>
       </aside>
 
       <footer class="sliders" id="sliders"></footer>

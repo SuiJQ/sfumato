@@ -1,0 +1,13 @@
+{
+  "threshold": 5,
+  "minTokens": 50,
+  "reporters": ["console"],
+  "ignore": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "tests/out/**",
+    "**/*.md",
+    "**/*.json",
+    "**/*.html"
+  ]
+}

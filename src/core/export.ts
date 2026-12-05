@@ -20,7 +20,9 @@ export interface ExportOptions {
   eyeWidth: number;
   eyeHeight: number;
   lut: Uint8Array | null;
+  lutSize?: number;
   quality?: number;
+  signal?: AbortSignal;
 }
 
 export function exportJpeg(opts: ExportOptions): Promise<ExportResult> {
@@ -33,13 +35,37 @@ export function exportJpeg(opts: ExportOptions): Promise<ExportResult> {
       return;
     }
 
+    let timer = 0;
+    const onAbort = (): void => {
+      if (timer) clearTimeout(timer);
+      worker.terminate();
+      reject(new DOMException('导出已取消', 'AbortError'));
+    };
+    if (opts.signal?.aborted) {
+      worker.terminate();
+      reject(new DOMException('导出已取消', 'AbortError'));
+      return;
+    }
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
+    const cleanup = (): void => {
+      opts.signal?.removeEventListener('abort', onAbort);
+      if (timer) clearTimeout(timer);
+    };
+    timer = window.setTimeout(() => {
+      cleanup();
+      worker.terminate();
+      reject(new Error('导出超时（120s）'));
+    }, 120000);
+
     const done = (result: ExportResult): void => {
+      cleanup();
       worker.terminate();
       resolve(result);
     };
 
     worker.onmessage = (e: MessageEvent<ExportResult>) => done(e.data);
     worker.onerror = (e) => {
+      cleanup();
       worker.terminate();
       reject(new Error(e.message || '导出线程出错'));
     };
@@ -57,6 +83,7 @@ export function exportJpeg(opts: ExportOptions): Promise<ExportResult> {
       eyeWidth: opts.eyeWidth,
       eyeHeight: opts.eyeHeight,
       lut: opts.lut,
+      lutSize: opts.lutSize,
       quality: opts.quality ?? 0.93,
     };
 

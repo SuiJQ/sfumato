@@ -17,6 +17,7 @@ export interface ExportRequest {
   eyeWidth: number;
   eyeHeight: number;
   lut: Uint8Array | null;
+  lutSize?: number;
   quality: number;
 }
 

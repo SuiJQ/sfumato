@@ -5,8 +5,6 @@
  * 只要处理后的图在四个硬指标上不比原图差，就不会出现"修完更脏"的翻车。
  */
 
-import { computeStats } from './stats';
-import type { Stats } from './types';
 import type { GuardMetrics } from '../shared/protocol';
 
 export interface GuardVerdict {
@@ -16,18 +14,6 @@ export interface GuardVerdict {
   reason: string;
 }
 
-export function metricsOf(stats: Stats): GuardMetrics {
-  return {
-    contrast: stats.luma.p99 - stats.luma.p01,
-    hi: stats.clip.hi,
-    lo: stats.clip.lo,
-    sigma: stats.noise.sigma,
-  };
-}
-
-export function metricsOfImage(data: ImageData): GuardMetrics {
-  return metricsOf(computeStats(data));
-}
 
 /**
  * 四条规则，任一越界即判定需要收手。

@@ -14,6 +14,7 @@ const ctx = self as unknown as DedicatedWorkerGlobalScope;
 ctx.onmessage = async (event: MessageEvent<ExportRequest>) => {
   const req = event.data;
   let renderer: Renderer | null = null;
+  let bitmap: ImageBitmap | null = null;
   try {
     const canvas = new OffscreenCanvas(1, 1);
     const gl = canvas.getContext('webgl2', {
@@ -29,7 +30,7 @@ ctx.onmessage = async (event: MessageEvent<ExportRequest>) => {
     // 超过硬件纹理上限时等比缩小（极少数 50MP 级图片）
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     let { width, height } = req;
-    let bitmap = req.bitmap;
+    bitmap = req.bitmap;
     let downscaled = false;
     if (width > maxTex || height > maxTex) {
       const scale = Math.min(maxTex / width, maxTex / height);
@@ -54,7 +55,7 @@ ctx.onmessage = async (event: MessageEvent<ExportRequest>) => {
     if (req.mask) renderer.setMask(req.mask, req.maskWidth, req.maskHeight);
     if (req.eyes) renderer.setEyes(req.eyes, req.eyeWidth, req.eyeHeight);
     renderer.setCurve(req.curve);
-    if (req.lut) renderer.setLut(req.lut, 33);
+    if (req.lut) renderer.setLut(req.lut, req.lutSize ?? 33);
     renderer.draw(req.uniforms, { framebuffer: null, width, height });
 
     const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: req.quality });
@@ -65,5 +66,6 @@ ctx.onmessage = async (event: MessageEvent<ExportRequest>) => {
     ctx.postMessage(result);
   } finally {
     renderer?.dispose();
+    try { bitmap?.close(); } catch { /* 已 close */ }
   }
 };

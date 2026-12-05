@@ -8,8 +8,11 @@
 import {
   MODULE_IDS,
   SLIDER_IDS,
+  defaultLevels,
   defaultModules,
   defaultSliders,
+  type BoostId,
+  type Levels,
   type ModuleId,
   type Modules,
   type Preset,
@@ -21,12 +24,66 @@ const clampSlider = (v: unknown): number => {
   return Math.max(-100, Math.min(100, Math.round(n)));
 };
 
+const clampNum = (v: unknown, lo: number, hi: number, fallback: number): number => {
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  return Math.max(lo, Math.min(hi, n));
+};
+
+const BOOST_IDS: readonly BoostId[] = ['red', 'yellow', 'magenta', 'cyan', 'blue', 'green'];
+
+/** 宽松解析色阶：越界值夹回合法区间，字段缺失取恒等 */
+export function parseLevels(raw: unknown): Levels {
+  const out = defaultLevels();
+  if (!raw || typeof raw !== 'object') return out;
+  const obj = raw as Record<string, unknown>;
+  out.on = typeof obj.on === 'boolean' ? obj.on : true;
+  out.lo = Math.round(clampNum(obj.lo, 0, 255, 0));
+  out.hi = Math.round(clampNum(obj.hi, 0, 255, 255));
+  if (out.hi - out.lo < 2) out.hi = Math.min(255, out.lo + 2);
+    out.lo = Math.min(out.lo, out.hi - 2);
+  out.gamma = clampNum(obj.gamma, 0.3, 3, 1);
+  out.micro = clampNum(obj.micro, 0, 100, 0);
+  out.sat = clampNum(obj.sat, -100, 100, 0);
+  out.strength = clampNum(obj.strength, 0, 100, 55);
+
+  const ch = obj.ch;
+  if (ch && typeof ch === 'object') {
+    for (const k of ['r', 'g', 'b'] as const) {
+      const c = (ch as Record<string, unknown>)[k];
+      if (c && typeof c === 'object') {
+        const lo = Math.round(clampNum((c as Record<string, unknown>).lo, 0, 255, 0));
+        const hi = Math.round(clampNum((c as Record<string, unknown>).hi, 0, 255, 255));
+        out.ch[k] = { lo, hi: Math.max(lo + 2, hi) };
+      }
+    }
+  }
+
+  const boost = obj.boost;
+  if (boost && typeof boost === 'object') {
+    for (const k of BOOST_IDS) {
+      out.boost[k] = clampNum((boost as Record<string, unknown>)[k], -100, 100, 0);
+    }
+  }
+
+  const auto = obj.auto;
+  if (auto && typeof auto === 'object') {
+    const a = auto as Record<string, unknown>;
+    out.auto = {
+      tone: typeof a.tone === 'boolean' ? a.tone : true,
+      chan: typeof a.chan === 'boolean' ? a.chan : true,
+      color: typeof a.color === 'boolean' ? a.color : true,
+    };
+  }
+  return out;
+}
+
 export function makePreset(
   name: string,
   modules: Modules,
   locked: readonly ModuleId[],
   sliders: Sliders,
   lut: string | null,
+  levels?: Levels,
 ): Preset {
   return {
     v: 1,
@@ -35,6 +92,7 @@ export function makePreset(
     modules: { ...modules },
     locked: [...locked],
     sliders: { ...sliders },
+    levels: levels ? parseLevels(levels) : undefined,
     lut,
   };
 }
@@ -78,6 +136,7 @@ export function parsePreset(raw: unknown): Preset | null {
     modules,
     locked,
     sliders,
+    levels: obj.levels === undefined ? undefined : parseLevels(obj.levels),
     lut: typeof obj.lut === 'string' ? obj.lut : null,
   };
 }

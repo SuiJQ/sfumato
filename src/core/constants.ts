@@ -48,13 +48,33 @@ export const IDENTITY: Readonly<Params> = Object.freeze({
   skinTargetSat: 0.09,
   skinSoften: 0,
   lumaEye: 0,
+
+  // 直方图去灰：全部恒等
+  lvLo: 0,
+  lvHi: 1,
+  lvGamma: 1,
+  lvMicro: 0,
+  chLoR: 0,
+  chHiR: 1,
+  chLoG: 0,
+  chHiG: 1,
+  chLoB: 0,
+  chHiB: 1,
+  boostR: 0,
+  boostY: 0,
+  boostM: 0,
+  boostC: 0,
+  boostB: 0,
+  boostG: 0,
+  boostSat: 0,
+  levelsAmt: 0,
 });
 
-/** uniform 数组长度（vec4 × 8） */
-export const UNIFORM_FLOATS = 32;
+/** uniform 数组长度（vec4 × 13） */
+export const UNIFORM_FLOATS = 52;
 
 /**
- * 把语义参数打包成 `u_p[8]`。
+ * 把语义参数打包成 `u_p[13]`。
  * 布局见 docs/02-算子与参数规格.md §3，改动必须两边同步。
  */
 export function toUniforms(p: Params): Float32Array {
@@ -74,6 +94,12 @@ export function toUniforms(p: Params): Float32Array {
   set(5, p.sharpenLimit, p.grainAmt, p.grainSize, p.vignetteAmt);
   set(6, p.vignetteRadius, p.vignetteSoftness, p.styleStrength, p.skinNormStrength);
   set(7, p.skinTargetHue, p.skinTargetSat, p.skinSoften, p.lumaEye);
+  // 直方图去灰（v0.5 并入）
+  set(8, p.lvLo, p.lvHi, p.chLoR, p.chHiR);
+  set(9, p.chLoG, p.chHiG, p.chLoB, p.chHiB);
+  set(10, p.lvGamma, p.lvMicro, p.boostR, p.boostY);
+  set(11, p.boostM, p.boostC, p.boostB, p.boostG);
+  set(12, p.boostSat, p.levelsAmt, 0, 0);
   return u;
 }
 

@@ -51,23 +51,7 @@ export function oklabToLinear(L: number, a: number, b: number): [number, number,
   ];
 }
 
-export function clamp01(x: number): number {
-  return x < 0 ? 0 : x > 1 ? 1 : x;
-}
 
 export function clamp(x: number, lo: number, hi: number): number {
   return x < lo ? lo : x > hi ? hi : x;
-}
-
-export function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-/** 把角度差归一化到 (-π, π] */
-export function wrapAngle(a: number): number {
-  const twoPi = Math.PI * 2;
-  let x = a % twoPi;
-  if (x > Math.PI) x -= twoPi;
-  if (x <= -Math.PI) x += twoPi;
-  return x;
 }

@@ -93,6 +93,11 @@ export class Renderer {
     return this.source ? { width: this.source.width, height: this.source.height } : null;
   }
 
+  /** 当前 WebGL2 实现允许的最大纹理边长 */
+  get maxTextureSize(): number {
+    return Number(this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE));
+  }
+
   setSource(bitmap: ImageBitmap): void {
     this.disposeSource();
     this.source = createSourceTexture(this.gl, bitmap);

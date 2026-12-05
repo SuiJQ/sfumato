@@ -45,7 +45,10 @@ function metricsFrom(uniforms: Float32Array, curve: Float32Array, size: number):
   const px = new Uint8Array(w * h * 4);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
 
-  const stats = computeStats(new ImageData(new Uint8ClampedArray(px.buffer), w, h));
+  // 守门只看对比度/裁切/噪点，不需要 Oklab 色度
+  const stats = computeStats(new ImageData(new Uint8ClampedArray(px.buffer), w, h), w, h, {
+    chroma: false,
+  });
   return {
     contrast: stats.luma.p99 - stats.luma.p01,
     hi: stats.clip.hi,

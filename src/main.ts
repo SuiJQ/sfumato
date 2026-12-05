@@ -1,7 +1,10 @@
 import './styles.css';
+import { runBootChecks, type BootReport } from './core/bootCheck';
+import { mountBootUI } from './ui/boot';
 import { Editor } from './app/Editor';
 import { mountModules, syncModules } from './ui/modules';
 import { mountSliders } from './ui/sliders';
+import { mountLevels } from './ui/levels';
 import { renderChips } from './ui/chips';
 import { UnsupportedGLError } from './gl/context';
 import { IDENTITY } from './core/constants';
@@ -28,6 +31,34 @@ function must<T extends Element>(selector: string): T {
   if (!el) throw new Error(`缺少元素 ${selector}`);
   return el;
 }
+
+// ---------- 启动自检：先确认这台机器能跑，再创建编辑器 ----------
+
+const bootUI = mountBootUI();
+let bootReport: BootReport;
+try {
+  bootReport = await runBootChecks((p) => bootUI.update(p));
+} catch (err) {
+  const message = err instanceof Error ? err.message : String(err);
+  bootUI.fail({
+    ok: false,
+    durationMs: 0,
+    gpu: null,
+    results: [{
+      id: 'boot',
+      label: '启动自检',
+      status: 'fail',
+      message,
+      critical: true,
+    }],
+  });
+  throw err;
+}
+if (!bootReport.ok) {
+  bootUI.fail(bootReport);
+  throw new Error('启动自检未通过');
+}
+await bootUI.success(bootReport);
 
 const canvas = must<HTMLCanvasElement>('#view');
 const stage = must<HTMLElement>('#stage');
@@ -128,6 +159,38 @@ moduleHost.addEventListener('dblclick', (e) => {
   toast('已交还自动判断');
 });
 
+const levelsHost = must<HTMLElement>('#levels-host');
+const levelsUI = mountLevels(levelsHost, {
+  onEdit: (next) => editor.setLevels(next),
+  onAuto: () => {
+    editor.pushHistory();
+    void editor.autoLevels().then((ok) => toast(ok ? '已按当前画面重算' : '先打开一张照片'));
+  },
+  onStrength: (v) => editor.setLevelsStrength(v),
+});
+
+// 一次拖动 / 一次按键 = 一个撤销步（与六滑杆同口径）
+levelsHost.addEventListener('pointerdown', (e) => {
+  // 按钮自己会 push（例如重算），避免一次点击出现两个撤销步
+  if ((e.target as HTMLElement).closest('button')) return;
+  editor.pushHistory();
+});
+levelsHost.addEventListener('keydown', (e) => {
+  if (e.key.startsWith('Arrow')) editor.pushHistory();
+});
+
+// 一次拖动 / 一次按键 = 一个撤销步（与六滑杆同口径）
+levelsHost.addEventListener('pointerdown', (e) => {
+  // 按钮自己会 push（例如重算），避免一次点击出现两个撤销步
+  if ((e.target as HTMLElement).closest('button')) return;
+  editor.pushHistory();
+});
+levelsHost.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    editor.pushHistory();
+  }
+});
+
 function hintFor(id: ModuleId): string {
   const st = editor.stats;
   const pct = (v: number): string => `${Math.round(v * 100)}%`;
@@ -164,6 +227,7 @@ function availability(id: ModuleId): boolean {
 function refresh(): void {
   filename.textContent = editor.loaded ? editor.name : '';
   empty.classList.toggle('hidden', editor.loaded);
+  canvas.classList.toggle('hidden', !editor.loaded);
   btnExport.disabled = !editor.loaded || busy;
   btnReset.disabled = !editor.loaded;
   btnUndo.disabled = !editor.canUndo;
@@ -179,6 +243,8 @@ function refresh(): void {
 
   // 没有风格时，风格滑杆禁用（否则拖了也没反应）
   sliderHandles.style.setDisabled(!editor.lutData);
+
+  levelsUI.sync(editor.levels, editor.levelPlan, editor.levelsHist, editor.loaded);
 
   for (const id of Object.keys(sliderHandles) as (keyof typeof sliderHandles)[]) {
     sliderHandles[id].set(editor.sliders[id]);
@@ -368,6 +434,24 @@ btnUndo.addEventListener('click', () => {
   if (editor.undo()) toast('已撤销');
 });
 
+const btnCompare = must<HTMLButtonElement>('#btn-compare');
+btnCompare.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  startCompare();
+});
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave'] as const) {
+  btnCompare.addEventListener(ev, () => endCompare());
+}
+// 键盘可达：Space/Enter 按住看原图
+btnCompare.addEventListener('keydown', (e) => {
+  if (e.key !== ' ' && e.key !== 'Enter') return;
+  e.preventDefault();
+  startCompare();
+});
+btnCompare.addEventListener('keyup', (e) => {
+  if (e.key === ' ' || e.key === 'Enter') endCompare();
+});
+
 btnZoom.addEventListener('click', () => {
   editor.setZoom(editor.zoomMode === 'fit' ? 'actual' : 'fit');
   refresh();
@@ -377,9 +461,12 @@ btnZoom.addEventListener('click', () => {
 
 let presetsCache: StoredPreset[] = [];
 let activePresetId: string | null = null;
+let presetApplyToken = 0;
 
 async function refreshPresets(): Promise<void> {
   presetsCache = await listPresets();
+  const presetCount = document.querySelector<HTMLElement>('#preset-count');
+  if (presetCount) presetCount.textContent = presetsCache.length ? `${presetsCache.length} 个` : '';
   renderChips(
     presetList,
     presetsCache.map((p) => ({ id: p.id, label: p.name })),
@@ -404,6 +491,7 @@ async function applyPresetById(id: string): Promise<void> {
 
   // IndexedDB 里的记录可能来自旧版本或被外部改坏：必须重新校验，
   // 否则 NaN 会一路传到 uniform，整屏变黑
+  const token = ++presetApplyToken;
   const preset = parsePreset(record.preset);
   if (!preset) {
     showNotice('这个预设已损坏，已跳过。', 'error', 6000);
@@ -414,6 +502,7 @@ async function applyPresetById(id: string): Promise<void> {
 
   if (preset.lut) {
     const lut = await getLut(preset.lut);
+    if (token !== presetApplyToken) return;
     if (lut) {
       editor.setLut(lut.data, lut.size, lut.id);
     } else {
@@ -456,7 +545,7 @@ presetImport.addEventListener('change', () => {
     try {
       parsed = parsePreset(JSON.parse(text));
     } catch {
-      parsed = null;
+      /* 解析失败保持 null */
     }
     if (!parsed) {
       showNotice('这不是有效的预设文件。', 'error', 6000);
@@ -482,23 +571,41 @@ must<HTMLButtonElement>('#btn-preset-export').addEventListener('click', () => {
 btnExport.addEventListener('click', () => {
   if (!editor.loaded || busy) return;
   const token = ++loadToken;
+  const controller = new AbortController();
+  const started = performance.now();
   setBusy(true, '导出中…');
+  const timer = window.setInterval(() => {
+    if (token !== loadToken) return;
+    const sec = ((performance.now() - started) / 1000).toFixed(1);
+    toastEl.textContent = `导出中… ${sec}s · Esc 取消`;
+  }, 200);
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape') {
+      controller.abort();
+      toast('已取消导出');
+    }
+  };
+  window.addEventListener('keydown', onKey);
+  if (compareBackup) endCompare();
   void editor
-    .exportJpeg()
+    .exportJpeg(0.93, controller.signal)
     .then((result) => {
-      if (token !== loadToken) return;
+      if (token !== loadToken || controller.signal.aborted) return;
       if (!result.ok || !result.blob) {
         showNotice(result.error ?? '导出失败', 'error', 6000);
         return;
       }
       const base = editor.name.replace(/\.[^.]+$/, '') || 'photo';
       download(result.blob, `${base}_grain.jpg`);
-      toast(result.downscaled ? '已导出（受显存限制缩小）' : '已导出');
+      toast(result.downscaled ? '已导出（受纹理上限限制缩小）' : '已导出');
     })
     .catch((err: unknown) => {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       showNotice(err instanceof Error ? err.message : String(err), 'error', 6000);
     })
     .finally(() => {
+      window.clearInterval(timer);
+      window.removeEventListener('keydown', onKey);
       if (token === loadToken) setBusy(false);
     });
 });
@@ -564,6 +671,11 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === '\\' && !e.repeat) startCompare();
+  if ((e.key === 'a' || e.key === 'A') && !mod && !e.repeat) {
+    e.preventDefault();
+    editor.pushHistory();
+    void editor.autoLevels().then((ok) => toast(ok ? '已重算' : '先打开一张照片'));
+  }
 });
 
 window.addEventListener('keyup', (e) => {
@@ -583,6 +695,8 @@ let activeLutId: string | null = null;
 
 async function refreshLuts(): Promise<void> {
   lutsCache = await listLuts();
+  const lutCount = document.querySelector<HTMLElement>('#lut-count');
+  if (lutCount) lutCount.textContent = lutsCache.length ? `${lutsCache.length} 个` : '';
   renderChips(
     lutList,
     lutsCache.map((l) => ({ id: l.id, label: l.name })),
@@ -695,7 +809,6 @@ must<HTMLButtonElement>('#btn-lut-export').addEventListener('click', () => {
 void refreshPresets();
 void refreshLuts();
 refresh();
-editor.preloadFaceModel();
 
 // ---------- 调试/测试入口 ----------
 

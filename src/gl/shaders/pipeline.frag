@@ -14,7 +14,7 @@ uniform sampler2D u_mask2;  // R = 眼睛
 uniform sampler2D u_curve;  // 256×1，A 通道为亮度曲线
 uniform sampler3D u_lut;    // 33³ 风格 LUT
 
-uniform vec4 u_p[8];
+uniform vec4 u_p[13];
 uniform vec2 u_res;         // 目标分辨率（像素）
 uniform vec2 u_maskSize;    // mask 分辨率
 uniform float u_hasMask;    // 0 / 1
@@ -177,7 +177,37 @@ void main() {
   float L = luma(e);
   float Lc = curveAt(L);
   float Ll = Lc + u_p[1].y * (1.0 - Lc) * (1.0 - Lc);
+
   e *= Ll / max(L, 1e-4);
+
+  // 4a. 直方图去灰：作用在**曲线之后**。主通道色阶 + 三通道各自的黑/白场（通透调色台并入）
+  //     通道把手是"主通道区间内的位置"，合成后直接作用在输入上，
+  //     与源工具一致——先主通道再通道会把同一段范围拉伸两次。
+  if (u_p[12].y > 0.5) {
+    float mlo = u_p[8].x;
+    float mhi = max(u_p[8].y, mlo + 1.0 / 255.0);
+    float span0 = mhi - mlo;
+    vec3 chLo = vec3(u_p[8].z, u_p[9].x, u_p[9].z);
+    vec3 chHi = vec3(u_p[8].w, u_p[9].y, u_p[9].w);
+    vec3 lo = mlo + span0 * chLo;
+    vec3 hi = mlo + span0 * chHi;
+    vec3 span = max(hi - lo, vec3(1.0 / 255.0));
+    e = clamp((e - lo) / span, 0.0, 1.0);
+    float g = max(u_p[10].x, 0.05);
+    if (abs(g - 1.0) > 1e-4) e = pow(e, vec3(1.0 / g));
+  }
+
+  // 4b. 微对比：围绕 0.5 的 S 形，只动亮度（等比缩放 RGB，保色相）。
+  //     源工具逐通道做，这里放亮度域——同样的观感，但不会把饱和度一起推高。
+  //     色阶会改变亮度，所以必须重新取 luma(e)，否则 S 曲线围绕的是色阶前的旧中灰。
+  float Lpost = luma(e);
+  Ll = Lpost;
+  if (u_p[10].y > 1e-4) {
+    float mk = u_p[10].y * 0.5;
+    float Ls = Lpost + mk * (Lpost - 0.5) * 4.0 * Lpost * (1.0 - Lpost);
+    Ll = max(Ls, 0.0);
+    e *= Ll / max(Lpost, 1e-4);
+  }
 
   // 5. 区域权重提前取：皮肤要少加纹理，眼睛要多加
   vec4 m = sampleMask(uv);
@@ -218,11 +248,22 @@ void main() {
   float soften = clamp(u_p[7].z, 0.0, 1.0) * wSkin;
   e += (blurL - Lraw) * soften;
 
+  // 5d. 六色加色：只抬中间调（4x(1-x) 的权重），高光与暗部几乎不动。
+  //     红/黄/品红进 R，黄/青/绿进 G，品红/青/蓝进 B——与源工具的配方一致。
+  float aR = (u_p[10].z + u_p[10].w + u_p[11].x) * 0.32;
+  float aG = (u_p[10].w + u_p[11].y + u_p[11].w) * 0.32;
+  float aB = (u_p[11].x + u_p[11].y + u_p[11].z) * 0.32;
+  if (abs(aR) + abs(aG) + abs(aB) > 1e-4) {
+    vec3 ec = clamp(e, 0.0, 1.0);
+    vec3 w = 4.0 * ec * (1.0 - ec);
+    e += vec3(aR, aG, aB) * w;
+  }
+
   // 6. 色度运算（Oklab）
   vec3 lin2 = srgbToLinear(max(e, 0.0));
   vec3 lab = linearToOklab(max(lin2, 0.0));
 
-  float satMul = u_p[2].x * (
+  float satMul = u_p[2].x * (1.0 + u_p[12].x) * (
       1.0
     + wSkin * (u_p[2].y - 1.0)
     + wSky * (u_p[2].z - 1.0)

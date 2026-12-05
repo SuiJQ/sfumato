@@ -26,6 +26,8 @@ export class GuardWorkerClient {
   private seq = 1;
   private pending = new Map<number, (m: GuardMetrics | null) => void>();
   private sourceResolve: ((b: GuardMetrics | null) => void) | null = null;
+  /** setSource 串行化：一次只允许一个 source 请求在途，避免 resolver 被覆盖 */
+  private sourceQueue: Promise<unknown> = Promise.resolve();
   private disposed = false;
 
   constructor() {
@@ -80,10 +82,13 @@ export class GuardWorkerClient {
     if (assets.eyes) transfer.push(assets.eyes.buffer as ArrayBuffer);
     if (assets.lut) transfer.push(assets.lut.buffer as ArrayBuffer);
 
-    return new Promise<GuardMetrics | null>((resolve) => {
+    const run = (): Promise<GuardMetrics | null> => new Promise<GuardMetrics | null>((resolve) => {
       this.sourceResolve = resolve;
       this.worker.postMessage(request, transfer);
     });
+    const next = this.sourceQueue.then(run, run);
+    this.sourceQueue = next.catch(() => undefined);
+    return next;
   }
 
   /** mask / 眼睛 / LUT 变化后同步（不重新计算基线） */

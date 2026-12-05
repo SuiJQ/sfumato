@@ -1,7 +1,12 @@
 node_modules/
 dist/
 tests/out/
+__pycache__/
+*.pyc
+.ruff_cache/
 tests/assets/*.png
+# 合成样张：P7 指纹回归用，必须随仓库分发
+!tests/assets/case_hazy.png
 .DS_Store
 *.log
 tests/web/
@@ -10,3 +15,6 @@ tests/blind/
 tests/blind2/
 tests/blind3/
 tests/blind4/
+
+# taste-skill 构建状态
+.taste-skill/

@@ -82,7 +82,13 @@ class Session:
             self.errors.append(line)
 
     def goto(self, url: str) -> None:
-        self.page.goto(url, wait_until="networkidle")
+        self.page.goto(url, wait_until="domcontentloaded")
+        # 启动自检先于编辑器创建；等 __grain 就绪，避免测试在自检遮罩上操作。
+        # 自检失败时遮罩会保留并给出原因；让测试继续，由断言报告。
+        with contextlib.suppress(Exception):
+            self.page.wait_for_function(
+                "window.__grain && window.__grain.editor", timeout=9000
+            )
 
     def close(self) -> None:
         with contextlib.suppress(Exception):

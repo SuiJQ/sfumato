@@ -6,22 +6,11 @@
 
 import { clamp } from './color';
 import { IDENTITY, withStrength } from './constants';
-import type { LockedModules, Modules, Params, Sliders, Stats } from './types';
+import { applyLevels } from './levels';
+import type { Levels, LockedModules, Modules, Params, Sliders, Stats } from './types';
 
 const WELL_DONE_SAT = 1.05;
 
-/**
- * "这张图有多需要被救" 0..1。
- *
- * 三位盲测评审的共同批评是：在曝光/对比本来就正常的照片上，
- * 我们仍然按同一力度提亮 + 加饱和，结果只是"发灰 + 偏色"。
- * 所以让强度跟着"离理想有多远"走：正常的图少动，糟糕的图多动。
- */
-export function imageNeed(stats: Stats): number {
-  const exposure = Math.abs(stats.luma.p50 - 0.5) / 0.18;
-  const contrast = (0.8 - (stats.luma.p99 - stats.luma.p01)) / 0.3;
-  return Math.max(0, Math.min(1, Math.max(exposure, contrast)));
-}
 /** 皮肤面积下限：低于此值不做人像处理（避免暖墙、木地板误触发） */
 const SKIN_MIN = 0.005;
 
@@ -155,10 +144,6 @@ export function decideModules(stats: Stats, locked: LockedModules, current: Modu
   return out;
 }
 
-export interface Resolved {
-  params: Params;
-  uniform: Float32Array;
-}
 
 /**
  * 完整解析：万金油 → 模块 → 滑杆 → 全局强度。
@@ -170,11 +155,14 @@ export function resolveParams(
   sliders: Sliders,
   strengthOverride?: number,
   extra = 1,
+  levels?: Levels,
 ): Params {
   let p = deriveWellDone(stats);
   p = applyModules(p, modules, stats);
   p = applySliders(p, sliders);
   const s = strengthOverride ?? p.s;
   const folded = withStrength(p, clamp(s * extra, 0, 1.5));
-  return { ...folded, s: 1 };
+  // 色阶是绝对值：必须在强度折叠之后写入，否则守门回退会把用户拖到的黑场改掉
+  const out = { ...folded, s: 1 };
+  return levels ? applyLevels(out, levels, clamp(extra, 0, 1)) : out;
 }

@@ -1,5 +1,5 @@
 /**
- * 色调曲线 LUT（256×1 RGBA8）。
+ * 色调曲线 LUT（256×1 RGBA16F）。
  *
  * 前三个通道预留给 P3 的通道曲线（当前为恒等），
  * 第四通道（A）是唯一的亮度主曲线。
@@ -89,9 +89,10 @@ export function buildCurve(stats: Stats, ev = 0, lift = 1): Float32Array {
   const warp = (x: number): number =>
     ev === 0 ? x : linearToSrgb(clamp(srgbToLinear(clamp(x, 0, 1)) * gain, 0, 1));
 
-  const x1 = clamp(warp(clamp(stats.luma.p01, 0.02, 0.2)), 0.01, 0.35);
-  const x2 = clamp(warp(clamp(stats.luma.p50, 0.22, 0.78)), x1 + 0.02, 0.9);
-  const x3 = clamp(warp(clamp(stats.luma.p99, 0.72, 0.995)), x2 + 0.02, 0.999);
+  const { p01, p50, p99 } = stats.luma;
+  const x1 = clamp(warp(clamp(p01, 0.02, 0.2)), 0.01, 0.35);
+  const x2 = clamp(warp(clamp(p50, 0.22, 0.78)), x1 + 0.02, 0.9);
+  const x3 = clamp(warp(clamp(p99, 0.72, 0.995)), x2 + 0.02, 0.999);
 
   const xs = [0, x1, Math.max(x2, x1 + 0.02), Math.max(x3, x2 + 0.02), 1];
   const mid = clamp(x2 + (0.5 - x2) * clamp(lift, 0, 1), 0.05, 0.9);
